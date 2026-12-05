@@ -121,3 +121,79 @@ export function extractCandidateExpressionsFromText(textJa: string): string[] {
   }
   return Array.from(candidates).slice(0, 12);
 }
+
+/**
+ * Extracts a YouTube video ID from standard watch, youtu.be, shorts, or embed URLs.
+ */
+export function extractYouTubeVideoId(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  const patterns = [
+    /(?:youtube\.com\/watch\?[^#\s]*v=)([A-Za-z0-9_-]{11})/,
+    /(?:youtu\.be\/)([A-Za-z0-9_-]{11})/,
+    /(?:youtube\.com\/shorts\/)([A-Za-z0-9_-]{11})/,
+    /(?:youtube\.com\/embed\/)([A-Za-z0-9_-]{11})/,
+  ];
+  for (const p of patterns) {
+    const m = trimmed.match(p);
+    if (m && m[1]) return m[1];
+  }
+  return null;
+}
+
+export interface PodcastRssEpisode {
+  title: string;
+  audioUrl: string;
+  pubDate: string;
+  description: string;
+}
+
+function decodeXmlEntities(input: string): string {
+  return input
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Parses a legal public Podcast RSS XML feed into playable audio episodes.
+ */
+export function parsePodcastRssXml(xml: string): {
+  channelTitle: string;
+  episodes: PodcastRssEpisode[];
+} {
+  const channelTitleMatch = xml.match(/<channel>[\s\S]*?<title>([\s\S]*?)<\/title>/i);
+  const channelTitle = channelTitleMatch ? decodeXmlEntities(channelTitleMatch[1]) : 'Japanese Podcast';
+
+  const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+  const episodes: PodcastRssEpisode[] = [];
+
+  for (const itemXml of itemMatches) {
+    const encMatch = itemXml.match(/<enclosure[^>]*\burl=["']([^"']+)["'][^>]*>/i);
+    if (!encMatch || !encMatch[1]) continue;
+    const audioUrl = encMatch[1].replace(/&amp;/g, '&').trim();
+    if (!audioUrl.startsWith('http://') && !audioUrl.startsWith('https://')) continue;
+
+    const titleMatch = itemXml.match(/<title>([\s\S]*?)<\/title>/i);
+    const pubDateMatch = itemXml.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    const descMatch = itemXml.match(/<description>([\s\S]*?)<\/description>/i);
+
+    episodes.push({
+      title: titleMatch ? decodeXmlEntities(titleMatch[1]) : `Episode ${episodes.length + 1}`,
+      audioUrl,
+      pubDate: pubDateMatch ? decodeXmlEntities(pubDateMatch[1]) : '',
+      description: descMatch ? decodeXmlEntities(descMatch[1]).slice(0, 260) : '',
+    });
+
+    if (episodes.length >= 15) break;
+  }
+
+  return { channelTitle, episodes };
+}
+

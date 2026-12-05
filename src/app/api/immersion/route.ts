@@ -16,9 +16,10 @@ import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 export const runtime = 'nodejs';
 
 const CreateImmersionSchema = z.object({
-  title: z.string().min(1).max(120),
+  title: z.string().min(1).max(160),
   mediaType: ImmersionMediaTypeSchema,
   sourceUrl: z.string().url().nullable().optional().or(z.literal('')),
+  audioUrl: z.string().url().nullable().optional().or(z.literal('')),
   zone: ZoneSchema.default('zone2'),
   rawTranscript: z.string().default(''),
   formatHint: z.enum(['srt', 'vtt', 'txt']).optional(),
@@ -57,6 +58,7 @@ export async function POST(req: NextRequest) {
       mediaType: parsed.data.mediaType,
       isRealNativeMedia: true,
       sourceUrl: parsed.data.sourceUrl ? parsed.data.sourceUrl : null,
+      audioUrl: parsed.data.audioUrl ? parsed.data.audioUrl : null,
       zone: parsed.data.zone,
       rawTranscript: parsed.data.rawTranscript,
       segments,

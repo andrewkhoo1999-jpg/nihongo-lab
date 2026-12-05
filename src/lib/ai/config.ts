@@ -8,7 +8,7 @@ import { isPinProtectionEnabled } from '@/lib/auth/pin';
 
 export type LlmProviderType = 'openai' | 'gemini' | 'anthropic' | 'openai_compatible' | 'none';
 export type SttProviderType = 'openai' | 'none';
-export type TtsProviderType = 'openai' | 'voicevox' | 'none';
+export type TtsProviderType = 'gemini' | 'openai' | 'voicevox' | 'none';
 
 export interface ProviderRuntimeConfig {
   llm: {
@@ -64,16 +64,25 @@ export function getProviderConfig(): ProviderRuntimeConfig {
   const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = llmProvider !== 'none' && llmApiKey.length > 0;
 
-  const sttProvider = (process.env.STT_PROVIDER || 'openai').toLowerCase() as SttProviderType;
-  const sttApiKey = (process.env.STT_API_KEY || llmApiKey).trim();
+  const sttProvider = (
+    process.env.STT_PROVIDER || (llmProvider === 'openai' ? 'openai' : 'none')
+  ).toLowerCase() as SttProviderType;
+  const sttApiKey = (process.env.STT_API_KEY || (sttProvider === 'openai' && llmProvider === 'openai' ? llmApiKey : '')).trim();
   const sttModel = (process.env.STT_MODEL || 'whisper-1').trim();
   const sttBaseUrl = (process.env.STT_BASE_URL || '').trim();
   const sttConfigured = sttProvider !== 'none' && sttApiKey.length > 0;
 
-  const ttsProvider = (process.env.TTS_PROVIDER || 'openai').toLowerCase() as TtsProviderType;
+  const inferredTtsProvider =
+    process.env.TTS_PROVIDER ||
+    (llmProvider === 'gemini' && llmConfigured ? 'gemini' : llmProvider === 'openai' && llmConfigured ? 'openai' : 'none');
+  const ttsProvider = inferredTtsProvider.toLowerCase() as TtsProviderType;
   const ttsApiKey = (process.env.TTS_API_KEY || llmApiKey).trim();
-  const ttsModel = (process.env.TTS_MODEL || 'gpt-4o-mini-tts').trim();
-  const ttsDefaultVoice = (process.env.TTS_DEFAULT_VOICE || 'alloy').trim();
+  const ttsDefaultModel =
+    ttsProvider === 'gemini' ? 'gemini-3.8-flash-lite-tts' : 'gpt-4o-mini-tts';
+  const ttsModel = (process.env.TTS_MODEL || ttsDefaultModel).trim();
+  const ttsDefaultVoice = (
+    process.env.TTS_DEFAULT_VOICE || (ttsProvider === 'gemini' ? 'Kore' : 'alloy')
+  ).trim();
   const ttsBaseUrl = (
     process.env.TTS_BASE_URL ||
     process.env.VOICEVOX_BASE_URL ||

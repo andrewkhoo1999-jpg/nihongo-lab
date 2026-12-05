@@ -446,6 +446,7 @@ export const ImmersionItemSchema = z.object({
   mediaType: ImmersionMediaTypeSchema,
   isRealNativeMedia: z.literal(true),
   sourceUrl: z.string().nullable(),
+  audioUrl: z.string().nullable().optional(),
   zone: ZoneSchema,
   rawTranscript: z.string(),
   segments: z.array(TranscriptSegmentSchema),

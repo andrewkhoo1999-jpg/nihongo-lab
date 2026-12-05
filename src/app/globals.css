@@ -7,11 +7,21 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
   }
 
   body {
     @apply bg-washi-100 text-sumi-800 dark:bg-sumi-900 dark:text-washi-100 overflow-x-hidden;
     font-feature-settings: "palt" 1;
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari / WKWebView automatic zoom-in when focusing form controls (<16px triggers zoom) */
+  input,
+  textarea,
+  select {
+    font-size: 16px;
   }
 }
 
@@ -38,5 +48,5 @@
 }
 
 .input-field {
-  @apply w-full rounded-xl border border-washi-300 dark:border-sumi-600 bg-white dark:bg-sumi-900 px-3.5 py-2.5 text-sm text-sumi-800 dark:text-washi-100 focus:outline-none focus:ring-2 focus:ring-sage-500/40;
+  @apply w-full rounded-xl border border-washi-300 dark:border-sumi-600 bg-white dark:bg-sumi-900 px-3.5 py-2.5 text-base sm:text-sm text-sumi-800 dark:text-washi-100 focus:outline-none focus:ring-2 focus:ring-sage-500/40;
 }

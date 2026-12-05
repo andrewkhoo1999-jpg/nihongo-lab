@@ -53,6 +53,7 @@ export async function playJapaneseSpeech(options: PlaySpeechOptions): Promise<vo
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const audio = new Audio(url);
+      audio.playbackRate = speed;
       activeAudioEl = audio;
       const rawAttr = res.headers.get('X-Voice-Attribution');
       const attr = rawAttr
@@ -92,10 +93,17 @@ export async function playJapaneseSpeech(options: PlaySpeechOptions): Promise<vo
     if (options.browserVoiceName) {
       const exact = jaVoices.find((v) => v.name === options.browserVoiceName);
       if (exact) utterance.voice = exact;
-    } else if (options.voiceHint?.includes('male') && jaVoices.length > 1) {
-      utterance.voice = jaVoices[1];
     } else {
-      utterance.voice = jaVoices[0];
+      // Prefer enhanced / neural / Siri Japanese voices on iOS & macOS over robotic compact voices
+      const highQuality = jaVoices.filter((v) =>
+        /siri|enhanced|premium|natural|nanami|keita|o-ren|hattori/i.test(v.name)
+      );
+      const pool = highQuality.length > 0 ? highQuality : jaVoices;
+      if (options.voiceHint?.includes('male') && pool.length > 1) {
+        utterance.voice = pool[1];
+      } else {
+        utterance.voice = pool[0];
+      }
     }
   }
 

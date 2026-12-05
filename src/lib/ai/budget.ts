@@ -23,6 +23,8 @@ const TTS_ESTIMATED_PRICE_PER_1M_CHARS: Record<string, number> = {
   'tts-1': 15.0,
   'tts-1-hd': 30.0,
   'gpt-4o-mini-tts': 12.0,
+  'gemini-3.8-flash-lite-tts': 0.0,
+  'gemini-3.8-flash-tts': 0.0,
 };
 
 const STT_ESTIMATED_PRICE_PER_MINUTE: Record<string, number> = {

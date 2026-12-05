@@ -5,12 +5,50 @@ import { getProviderConfig } from '@/lib/ai/config';
 import { getBudgetStatus, logApiUsage } from '@/lib/ai/budget';
 import type { TtsSynthesisResult, TtsUnavailableResult } from './types';
 
-const VOICE_HINT_MAP: Record<string, string> = {
+const OPENAI_VOICE_HINT_MAP: Record<string, string> = {
   female_calm: 'nova',
   male_calm: 'onyx',
   female_bright: 'shimmer',
   male_casual: 'echo',
 };
+
+const GEMINI_VOICE_HINT_MAP: Record<string, string> = {
+  female_calm: 'Kore',
+  male_calm: 'Charon',
+  female_bright: 'Aoede',
+  male_casual: 'Puck',
+};
+
+/**
+ * Wraps raw 16-bit signed little-endian PCM bytes (e.g. Gemini TTS audio/L16;rate=24000)
+ * into a standard RIFF WAV buffer playable natively on iOS Safari / WKWebView & desktop browsers.
+ */
+export function pcm16ToWavBuffer(
+  pcmData: Buffer,
+  sampleRate = 24000,
+  numChannels = 1,
+  bitsPerSample = 16
+): Buffer {
+  const byteRate = (sampleRate * numChannels * bitsPerSample) / 8;
+  const blockAlign = (numChannels * bitsPerSample) / 8;
+  const header = Buffer.alloc(44);
+
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + pcmData.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16); // PCM fmt chunk size
+  header.writeUInt16LE(1, 20);  // AudioFormat = 1 (PCM)
+  header.writeUInt16LE(numChannels, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(byteRate, 28);
+  header.writeUInt16LE(blockAlign, 32);
+  header.writeUInt16LE(bitsPerSample, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(pcmData.length, 40);
+
+  return Buffer.concat([header, pcmData]);
+}
 
 /**
  * Ensures TTS input contains Japanese text without Traditional Chinese explanations
@@ -25,7 +63,6 @@ export function sanitizeJapaneseTtsText(rawText: string): {
   if (!cleaned) {
     return { ok: false, text: '', reasonZh: '語音文字不可為空。' };
   }
-  // Reject obvious Chinese-only instructional markers or zh-TW exclusive characters when no kana exists
   const hasKana = /[\u3040-\u309F\u30A0-\u30FF]/.test(cleaned);
   const hasTraditionalOnlyIndicators = /[這們為說請點裡嗎麼個點進開關翻譯說明]/.test(cleaned);
   if (hasTraditionalOnlyIndicators) {
@@ -79,13 +116,19 @@ export async function synthesizeJapaneseSpeech(params: {
   }
 
   const speed = Math.min(1.4, Math.max(0.7, params.speed ?? 1.0));
-  const voice = (params.voiceHint && VOICE_HINT_MAP[params.voiceHint]) || cfg.defaultVoice || 'alloy';
-  const ext = cfg.provider === 'voicevox' ? 'wav' : 'mp3';
-  const contentType = cfg.provider === 'voicevox' ? 'audio/wav' : 'audio/mpeg';
+  const voice =
+    cfg.provider === 'gemini'
+      ? (params.voiceHint && GEMINI_VOICE_HINT_MAP[params.voiceHint]) || cfg.defaultVoice || 'Kore'
+      : (params.voiceHint && OPENAI_VOICE_HINT_MAP[params.voiceHint]) || cfg.defaultVoice || 'alloy';
 
+  const ext = cfg.provider === 'voicevox' || cfg.provider === 'gemini' ? 'wav' : 'mp3';
+  const contentType = ext === 'wav' ? 'audio/wav' : 'audio/mpeg';
+
+  // For Gemini TTS, generate at natural base speed & cache once so speed changes on client reuse cache!
+  const cacheSpeedKey = cfg.provider === 'gemini' ? 'natural' : speed.toFixed(2);
   const hash = crypto
     .createHash('sha256')
-    .update(`${cfg.provider}|${cfg.model}|${voice}|${speed.toFixed(2)}|${sanitized.text}`)
+    .update(`${cfg.provider}|${cfg.model}|${voice}|${cacheSpeedKey}|${sanitized.text}`)
     .digest('hex');
 
   const cachePath = path.join(resolveCacheDir(), `${hash}.${ext}`);
@@ -107,7 +150,7 @@ export async function synthesizeJapaneseSpeech(params: {
       voice,
       cacheHit: true,
       isSyntheticVoice: true,
-      attributionLabelZh: `AI 合成語音（${cfg.provider}・快取命中・非真人母語錄音）`,
+      attributionLabelZh: `AI 神經網路語音（${cfg.provider}・快取命中・非真人母語錄音）`,
     };
   }
 
@@ -127,8 +170,87 @@ export async function synthesizeJapaneseSpeech(params: {
 
   try {
     let audioBuffer: Buffer;
+    let finalContentType = contentType;
 
-    if (cfg.provider === 'voicevox') {
+    if (cfg.provider === 'gemini') {
+      const base = (
+        cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
+      ).replace(/\/$/, '');
+      const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+
+      const stylePrompt =
+        params.voiceHint === 'male_casual' || params.voiceHint === 'female_bright'
+          ? 'Speak in completely natural, relaxed, everyday conversational Japanese like a real native Tokyo speaker chatting with a friend. Smooth pitch accent, natural phrasing, zero robotic pauses.'
+          : 'Speak in warm, natural, fluent everyday Japanese like a real native speaker in Japan. Smooth natural intonation and realistic conversational rhythm, zero robotic pauses.';
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: sanitized.text,
+                  speechMetadata: { style: stylePrompt },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: voice,
+                },
+              },
+            },
+          },
+        }),
+      });
+
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => '');
+        return {
+          ok: false,
+          code: 'provider_error',
+          fallbackToBrowserTts: true,
+          messageZh: `Gemini TTS 暫時無法使用 (${res.status})：${errTxt.slice(0, 120)}，已自動改用瀏覽器語音。`,
+        };
+      }
+
+      const json = (await res.json()) as {
+        candidates?: Array<{
+          content?: {
+            parts?: Array<{
+              inlineData?: { mimeType?: string; data?: string };
+            }>;
+          };
+        }>;
+      };
+      const inline = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
+      if (!inline?.data) {
+        return {
+          ok: false,
+          code: 'provider_error',
+          fallbackToBrowserTts: true,
+          messageZh: 'Gemini TTS 未回傳音訊資料，已自動改用瀏覽器語音。',
+        };
+      }
+
+      const rawBytes = Buffer.from(inline.data, 'base64');
+      const mime = (inline.mimeType || '').toLowerCase();
+      if (mime.includes('wav') || mime.includes('mpeg') || mime.includes('mp3')) {
+        audioBuffer = rawBytes;
+        finalContentType = mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : 'audio/wav';
+      } else {
+        const rateMatch = mime.match(/rate=(\d+)/);
+        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+        audioBuffer = pcm16ToWavBuffer(rawBytes, sampleRate, 1, 16);
+        finalContentType = 'audio/wav';
+      }
+    } else if (cfg.provider === 'voicevox') {
       const base = cfg.baseUrl.replace(/\/$/, '');
       const queryRes = await fetch(
         `${base}/audio_query?text=${encodeURIComponent(sanitized.text)}&speaker=${cfg.voicevoxSpeakerId}`,
@@ -201,13 +323,13 @@ export async function synthesizeJapaneseSpeech(params: {
     return {
       ok: true,
       audioBuffer,
-      contentType,
+      contentType: finalContentType,
       provider: cfg.provider,
       model: cfg.model,
       voice,
       cacheHit: false,
       isSyntheticVoice: true,
-      attributionLabelZh: `AI 合成語音（${cfg.provider}・非真人母語錄音）`,
+      attributionLabelZh: `AI 神經網路語音（${cfg.provider}・${cfg.model}・非真人母語錄音）`,
     };
   } catch (err) {
     return {

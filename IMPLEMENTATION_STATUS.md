@@ -11,8 +11,8 @@
 | 檢驗項目 | 執行指令 | 結果 |
 |---|---|---|
 | TypeScript 嚴格型別檢查 | `npm.cmd run typecheck` | **通過**（0 errors） |
-| Vitest 單元與整合測試 | `npm.cmd run test` | **通過**（4 測試檔、20/20 tests passed） |
-| Next.js Production Build | `npm.cmd run build` | **通過**（30/30 routes 編譯成功） |
+| Vitest 單元與整合測試 | `npm.cmd run test` | **通過**（4 測試檔、26/26 tests passed，含 Gemini Neural TTS WAV 封裝、YouTube/RSS 解析、同日多組疊加、Firebase 憑證與 PIN 鎖） |
+| Next.js Production Build | `npm.cmd run build` | **通過**（33/33 routes 編譯成功） |
 | Production Server Live HTTP 冒煙測試 | `next start -p 3199` 實測所有頁面與 API | **通過**（22 個 GET 路由全 200 OK、POST `/api/lessons` 與 `/lesson/[id]` 正常、無 Key 時 `/api/speaking/turn` 正確回傳 503 誠實拒絕） |
 
 ---
@@ -45,7 +45,7 @@
 
 ## 4. 尚未實作與已知限制
 
-1. **雲端即時跨裝置同步**：目前刻意採用本機 SQLite（Local-first），介面已誠實標示尚未啟用雲端跨裝置同步。目前可透過「JSON 備份／還原」或「Windows 本機伺服器 + 區域網路 / Tailscale」在手機與電腦間共用資料。
+1. **Firebase Firestore 雲端持久化與跨裝置同步（已實作，待填入真實專案憑證驗證）**：已實作零相依官方 Firestore REST API 同步層（`src/lib/db/firestore-sync.ts`）與選配個人存取密碼鎖（`APP_ACCESS_PIN`）；啟動時自動從 Firestore 還原、每次寫入即時同步，未設定時維持本機 SQLite。待您在 Render / `.env.local` 填入真實 `FIREBASE_SERVICE_ACCOUNT_JSON` 後進行實機端對端驗證。
 2. **內建離線精選教材集數**：目前內建 4 套完整跨 Zone（Zone 1 / Zone 2 × 2 / Zone 3 / Zone 4）深度精選主題課包；其餘 31 個主題在設定 `LLM_API_KEY` 後可動態即時生成對應各 Zone 的完整課程。
 3. **發音與音高重音（Pitch Accent）客觀評分**：因一般 STT 無法可靠量測日語高低音調，系統依規定**不虛構發音分數**，於口說回饋明確告知語音辨識成功不等於發音正確。
 4. **公開 RSS 自動抓取解析**：Immersion Library 已支援記錄 RSS 來源與手動貼上/匯入逐字稿與本機音訊；自動定時背景抓取外部 Podcast RSS feed 留待後續擴充（確保完全合規與不觸發無授權連線）。
