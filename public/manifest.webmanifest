@@ -1,0 +1,18 @@
+{
+  "name": "日本語 Lab — Japanese Immersion Lab",
+  "short_name": "日本語 Lab",
+  "description": "個人化 AI 日文沉浸式學習系統：自然聽力、主動口說、多維度複習與真實媒體沉浸",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F5F0",
+  "theme_color": "#64836E",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

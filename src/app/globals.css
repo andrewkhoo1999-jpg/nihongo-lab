@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-washi-100 text-sumi-800 dark:bg-sumi-900 dark:text-washi-100 overflow-x-hidden;
+    font-feature-settings: "palt" 1;
+  }
+}
+
+.jp-text {
+  font-family: "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif;
+  line-height: 1.85;
+  letter-spacing: 0.015em;
+}
+
+.card-surface {
+  @apply rounded-2xl bg-washi-50 dark:bg-sumi-800 border border-washi-300/80 dark:border-sumi-700 shadow-soft;
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-sage-600 hover:bg-sage-700 active:scale-[0.99] text-white font-medium px-4 py-2.5 text-sm transition disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.btn-secondary {
+  @apply inline-flex items-center justify-center gap-2 rounded-xl bg-washi-200/80 hover:bg-washi-300/70 dark:bg-sumi-700 dark:hover:bg-sumi-600 text-sumi-800 dark:text-washi-100 font-medium px-4 py-2.5 text-sm transition disabled:opacity-50 disabled:cursor-not-allowed;
+}
+
+.btn-ghost {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-xl hover:bg-washi-200/70 dark:hover:bg-sumi-700/70 text-sumi-600 dark:text-sumi-200 px-3 py-2 text-sm transition;
+}
+
+.input-field {
+  @apply w-full rounded-xl border border-washi-300 dark:border-sumi-600 bg-white dark:bg-sumi-900 px-3.5 py-2.5 text-sm text-sumi-800 dark:text-washi-100 focus:outline-none focus:ring-2 focus:ring-sage-500/40;
+}

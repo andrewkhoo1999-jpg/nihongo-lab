@@ -1,0 +1,43 @@
+{
+  "name": "nihongo-lab",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "cap:add:ios": "cap add ios",
+    "assets:ios": "capacitor-assets generate --ios --assetPath resources --iconBackgroundColor '#64836E' --iconBackgroundColorDark '#3D5344' --splashBackgroundColor '#F7F5F0' --splashBackgroundColorDark '#161816'",
+    "configure:ios": "node scripts/configure-ios.mjs",
+    "cap:sync:ios": "cap sync ios",
+    "prepare:ios": "npm run cap:add:ios && npm run assets:ios && npm run configure:ios && npm run cap:sync:ios"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/haptics": "^6.0.2",
+    "@capacitor/ios": "^6.2.0",
+    "@capacitor/splash-screen": "^6.0.3",
+    "@capacitor/status-bar": "^6.0.2",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.475.0",
+    "next": "^15.3.3",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^6.2.0",
+    "@types/node": "^22.10.5",
+    "@types/react": "^19.0.8",
+    "@types/react-dom": "^19.0.3",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.5.1",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.5"
+  }
+}

@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>日本語 Lab</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #F7F5F0;
+      color: #2E312F;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Hiragino Sans", sans-serif;
+      padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);
+      box-sizing: border-box;
+    }
+    @media (prefers-color-scheme: dark) {
+      body { background: #161816; color: #F7F5F0; }
+      .card { background: #202321; border-color: #2E312F; }
+    }
+    .card {
+      max-width: 420px;
+      width: 100%;
+      background: #FAF9F5;
+      border: 1px solid #DFD9CA;
+      border-radius: 20px;
+      padding: 28px 24px;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+    }
+    .badge {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: #64836E;
+      color: #fff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    p { font-size: 14px; line-height: 1.65; opacity: 0.85; margin: 0 0 14px; }
+    .btn {
+      display: inline-block;
+      width: 100%;
+      text-align: center;
+      background: #64836E;
+      color: #fff;
+      border: none;
+      border-radius: 12px;
+      padding: 12px 16px;
+      font-size: 15px;
+      font-weight: 500;
+      text-decoration: none;
+      box-sizing: border-box;
+    }
+    code { font-size: 12px; opacity: 0.9; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">語</div>
+    <h1>日本語 Lab 無法連線到伺服器</h1>
+    <p>
+      此 iOS App 會連線至您的個人「日本語 Lab」後端伺服器（以保護您的 AI API Key 並安全保存 SQLite 學習紀錄）。
+    </p>
+    <p>
+      請確認：<br />
+      1. 您的後端主機（雲端或 Windows 本機）已啟動。<br />
+      2. 在 GitHub Actions 打包 <code>.ipa</code> 時已填入正確的 <code>CAPACITOR_SERVER_URL</code>。
+    </p>
+    <button class="btn" onclick="window.location.reload()">重新連線</button>
+  </div>
+</body>
+</html>
