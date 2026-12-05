@@ -5,9 +5,11 @@ import {
   exportFullBackup,
   getLessonById,
   getOrCreateProfile,
+  getTodayStudySummary,
   importFullBackup,
   listListeningAttempts,
   listVocabItems,
+  recordStudySession,
   saveListeningAttempt,
   updateLessonProgress,
   updateProfile,
@@ -16,9 +18,11 @@ import {
 import { generateOrLoadDailyLesson } from '@/lib/services/lesson-generator';
 import { generateConversationTurn } from '@/lib/services/conversation-engine';
 import { buildLearnerContextSummary } from '@/lib/services/learner-context';
-import { getPublicCapabilities } from '@/lib/ai/config';
+import { getProviderConfig, getPublicCapabilities } from '@/lib/ai/config';
 import { getBudgetStatus, logApiUsage } from '@/lib/ai/budget';
 import { scoreDiagnostic } from '@/lib/services/assessment-service';
+import { parseFirebaseCredentials, resetCloudSyncStateForTesting } from '@/lib/db/firestore-sync';
+import { computePinToken } from '@/lib/auth/pin';
 
 describe('End-to-End Persistence, Security, Backup & Unconfigured Fallback', () => {
   beforeEach(() => {
@@ -181,5 +185,73 @@ describe('End-to-End Persistence, Security, Backup & Unconfigured Fallback', () 
     expect(listVocabItems()).toHaveLength(1);
     expect(listVocabItems()[0].expressionJa).toBe('埋まっちゃってて');
     expect(listListeningAttempts()).toHaveLength(1);
+  });
+
+  it('stacks multiple lessons on the same day (e.g. 40 min + extra 20 min) without overwriting', async () => {
+    const first = await generateOrLoadDailyLesson({ durationMinutes: 40, zone: 'zone2' });
+    updateLessonProgress(first.lesson.id, {
+      status: 'completed',
+      completedModules: ['listening', 'vocabulary', 'shadowing', 'speaking', 'review'],
+      elapsedSeconds: 2400,
+    });
+    recordStudySession({
+      moduleType: 'listening',
+      lessonId: first.lesson.id,
+      zone: 'zone2',
+      durationSeconds: 2400,
+    });
+
+    // Same day, user has extra time and starts a 20-minute session
+    const second = await generateOrLoadDailyLesson({ durationMinutes: 20, zone: 'zone2' });
+    expect(second.fromCache).toBe(false);
+    expect(second.lesson.id).not.toBe(first.lesson.id);
+    expect(second.lesson.themeId).not.toBe(first.lesson.themeId);
+
+    updateLessonProgress(second.lesson.id, {
+      status: 'completed',
+      completedModules: ['listening', 'vocabulary', 'shadowing', 'speaking', 'review'],
+      elapsedSeconds: 1200,
+    });
+    recordStudySession({
+      moduleType: 'speaking',
+      lessonId: second.lesson.id,
+      zone: 'zone2',
+      durationSeconds: 1200,
+    });
+
+    const summary = getTodayStudySummary();
+    expect(summary.totalLessonsToday).toBe(2);
+    expect(summary.completedLessonsToday).toBe(2);
+    expect(summary.plannedMinutesToday).toBe(60);
+    expect(summary.loggedMinutesToday).toBe(60);
+  });
+
+  it('defaults Gemini provider to gemini-4-hydrogen and parses Firebase credentials safely', () => {
+    process.env.LLM_PROVIDER = 'gemini';
+    delete process.env.LLM_MODEL;
+    process.env.LLM_API_KEY = 'AIza-dummy-test';
+    const cfg = getProviderConfig();
+    expect(cfg.llm.model).toBe('gemini-4-hydrogen');
+
+    resetCloudSyncStateForTesting();
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      project_id: 'nihongo-lab-demo',
+      client_email: 'firebase-adminsdk@nihongo-lab-demo.iam.gserviceaccount.com',
+      private_key: '-----BEGIN PRIVATE KEY-----\\nTEST\\n-----END PRIVATE KEY-----\\n',
+    });
+    const creds = parseFirebaseCredentials();
+    expect(creds?.projectId).toBe('nihongo-lab-demo');
+    expect(creds?.privateKey).toContain('\nTEST\n');
+
+    // Public capabilities must never leak Firebase private key
+    const caps = getPublicCapabilities();
+    expect(caps.storageMode).toBe('firebase_firestore');
+    expect(caps.crossDeviceSyncEnabled).toBe(true);
+    expect(JSON.stringify(caps)).not.toContain('BEGIN PRIVATE KEY');
+
+    // Cleanup env vars
+    delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    expect(computePinToken('1234')).toBe(computePinToken('1234'));
+    expect(computePinToken('1234')).not.toBe(computePinToken('9999'));
   });
 });

@@ -12,6 +12,7 @@ import {
   ZoneSchema,
 } from '@/lib/types';
 import { getCompanionZones } from '@/lib/engine/adaptive';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -31,12 +32,16 @@ const PatchProfileSchema = z.object({
   themeMode: z.enum(['light', 'dark']).optional(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const profile = getOrCreateProfile();
   return NextResponse.json({ ok: true, profile });
 }
 
 export async function PATCH(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = PatchProfileSchema.safeParse(body);
@@ -58,6 +63,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     const profile = updateProfile(patch);
+    await persistToCloudIfConfigured();
     return NextResponse.json({ ok: true, profile });
   } catch (err) {
     return NextResponse.json(
@@ -68,8 +74,11 @@ export async function PATCH(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const keepProfile = req.nextUrl.searchParams.get('keepProfile') !== 'false';
   clearLearningHistory(keepProfile);
   const profile = getOrCreateProfile();
+  await persistToCloudIfConfigured();
   return NextResponse.json({ ok: true, profile, messageZh: '已清除學習紀錄。' });
 }

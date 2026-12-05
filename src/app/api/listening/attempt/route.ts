@@ -6,6 +6,7 @@ import {
   upsertGrammarWeakness,
 } from '@/lib/db/repositories';
 import { ZoneSchema } from '@/lib/types';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -42,11 +43,15 @@ const ListeningAttemptInputSchema = z.object({
   durationSeconds: z.number().int().min(0).default(0),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   return NextResponse.json({ ok: true, attempts: listListeningAttempts(50) });
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = ListeningAttemptInputSchema.safeParse(body);
@@ -91,6 +96,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    await persistToCloudIfConfigured();
     return NextResponse.json({ ok: true, attempt: record });
   } catch (err) {
     return NextResponse.json(

@@ -44,12 +44,13 @@ interface UsageSummary {
 }
 
 export default function SettingsPage() {
-  const { profile, capabilities, patchProfile, refreshAppState } = useApp();
+  const { profile, capabilities, cloudSync, patchProfile, refreshAppState } = useApp();
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [recordingCount, setRecordingCount] = useState(0);
   const [dailyCap, setDailyCap] = useState('1.0');
   const [monthlyCap, setMonthlyCap] = useState('15.0');
   const [dailyNewLimit, setDailyNewLimit] = useState(4);
+  const [syncing, setSyncing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const loadMeta = async () => {
@@ -311,14 +312,82 @@ export default function SettingsPage() {
       <div className="card-surface p-5 space-y-3">
         <div className="flex items-center gap-2 font-semibold text-base">
           <ShieldCheck className="w-4 h-4 text-sage-600" />
-          <span>隱私與外部資料傳送說明</span>
+          <span>雲端同步狀態與隱私說明</span>
         </div>
+
+        <div className="rounded-xl bg-washi-100 dark:bg-sumi-900/60 p-3.5 text-xs space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold">
+              {cloudSync?.configured
+                ? `Firebase Firestore 已連線（專案：${cloudSync.projectId}）`
+                : '目前為本機 SQLite 模式（尚未設定 Firebase Firestore）'}
+            </span>
+            {cloudSync?.lastSyncedAt && (
+              <span className="text-sumi-400">
+                最近同步：{new Date(cloudSync.lastSyncedAt).toLocaleString()}
+              </span>
+            )}
+          </div>
+          {cloudSync?.lastError && <p className="text-clay-500">{cloudSync.lastError}</p>}
+          {cloudSync?.configured && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={async () => {
+                  setSyncing(true);
+                  try {
+                    const res = await fetch('/api/sync', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ direction: 'push' }),
+                    });
+                    const json = await res.json();
+                    setStatusMsg(json.messageZh || json.error || '同步完成');
+                    await refreshAppState();
+                  } finally {
+                    setSyncing(false);
+                  }
+                }}
+                className="btn-secondary text-xs py-1.5"
+              >
+                立即上傳同步至 Firebase
+              </button>
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={async () => {
+                  setSyncing(true);
+                  try {
+                    const res = await fetch('/api/sync', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ direction: 'pull' }),
+                    });
+                    const json = await res.json();
+                    setStatusMsg(json.messageZh || json.error || '已拉取最新雲端資料');
+                    await refreshAppState();
+                    await loadMeta();
+                  } finally {
+                    setSyncing(false);
+                  }
+                }}
+                className="btn-secondary text-xs py-1.5"
+              >
+                從 Firebase 拉取最新進度
+              </button>
+            </div>
+          )}
+        </div>
+
         <div className="space-y-1.5 text-xs text-sumi-600 dark:text-sumi-300 leading-relaxed">
           {capabilities?.dataTransmissionNoticeZh.map((line, i) => (
             <p key={i}>• {line}</p>
           ))}
           <p className="text-sumi-400 pt-1">
-            同步狀態：目前為「本機 SQLite 持久化模式」，尚未啟用雲端跨裝置即時同步（可透過下方 JSON 備份/還原於電腦與手機間轉移資料）。
+            {capabilities?.crossDeviceSyncEnabled
+              ? `跨裝置同步已啟用（Firebase Firestore）${capabilities.pinProtectionEnabled ? '，且已啟用個人存取密碼保護。' : '。建議於伺服器環境變數設定 APP_ACCESS_PIN 保護您的個人資料。'}`
+              : '尚未設定 Firebase Firestore；如需手機與電腦同步並永久保存於免費雲端，請設定環境變數 FIREBASE_SERVICE_ACCOUNT_JSON。'}
           </p>
         </div>
       </div>

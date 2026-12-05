@@ -4,6 +4,7 @@ import {
   listVocabItems,
   todayDateKey,
 } from '@/lib/db/repositories';
+import { prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -16,6 +17,8 @@ function csvEscape(value: string | number | boolean | null | undefined): string 
 }
 
 export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const kind = req.nextUrl.searchParams.get('kind') || 'vocabulary';
 
   if (kind === 'listening') {

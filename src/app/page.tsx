@@ -26,6 +26,21 @@ export default function HomePage() {
   const [duration, setDuration] = useState<DailyDuration>(30);
   const [selectedTopicId, setSelectedTopicId] = useState<string>('');
   const [unfinished, setUnfinished] = useState<DailyLessonRecord | null>(null);
+  const [todaySummary, setTodaySummary] = useState<{
+    completedLessonsToday: number;
+    totalLessonsToday: number;
+    plannedMinutesToday: number;
+    loggedMinutesToday: number;
+    lessonsToday: Array<{
+      id: string;
+      themeTitleZh: string;
+      themeTitleJa: string;
+      durationMinutes: number;
+      zone: string;
+      status: string;
+      completedModulesCount: number;
+    }>;
+  } | null>(null);
   const [dueVocabCount, setDueVocabCount] = useState<number>(0);
   const [weaknesses, setWeaknesses] = useState<GrammarWeakness[]>([]);
   const [generating, setGenerating] = useState(false);
@@ -46,6 +61,7 @@ export default function HomePage() {
     ])
       .then(([lessonsJson, vocabJson, grammarJson]) => {
         setUnfinished(lessonsJson.unfinished || null);
+        setTodaySummary(lessonsJson.todaySummary || null);
         setDueVocabCount(vocabJson.dueCount || 0);
         setWeaknesses(
           (grammarJson.items || []).filter((g: GrammarWeakness) => g.status !== 'mastered')
@@ -260,16 +276,56 @@ export default function HomePage() {
             </optgroup>
           </select>
 
-          <button
-            type="button"
-            disabled={generating}
-            onClick={() => handleStartTodayLesson(false)}
-            className="btn-primary px-6 py-3 shrink-0"
-          >
-            <Sparkles className="w-4 h-4" />
-            <span>{generating ? '準備課程中…' : '進入今日課程'}</span>
-          </button>
+          <div className="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={generating}
+              onClick={() => handleStartTodayLesson(false)}
+              className="btn-primary px-5 py-3"
+            >
+              <Sparkles className="w-4 h-4" />
+              <span>
+                {generating
+                  ? '準備課程中…'
+                  : todaySummary && todaySummary.completedLessonsToday > 0
+                    ? `再加練一組 ${duration} 分鐘新課程`
+                    : '進入今日課程'}
+              </span>
+            </button>
+            {todaySummary && todaySummary.totalLessonsToday > 0 && !selectedTopicId && (
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => handleStartTodayLesson(true)}
+                className="btn-secondary px-4 py-3 text-xs"
+              >
+                強制換新主題加練
+              </button>
+            )}
+          </div>
         </div>
+
+        {todaySummary && (todaySummary.totalLessonsToday > 0 || todaySummary.loggedMinutesToday > 0) && (
+          <div className="rounded-xl bg-sage-50/70 dark:bg-sage-700/15 border border-sage-300/60 p-3.5 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-sage-700 dark:text-sage-200">
+                今日已累計：{todaySummary.totalLessonsToday} 組課程（完成 {todaySummary.completedLessonsToday} 組）· 規劃 {todaySummary.plannedMinutesToday} 分鐘 · 實計 {todaySummary.loggedMinutesToday} 分鐘
+              </span>
+              <span className="text-sumi-500">同一天可不限次數加練，紀錄自動疊加</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {todaySummary.lessonsToday.map((l, i) => (
+                <Link
+                  key={l.id}
+                  href={`/lesson/${l.id}`}
+                  className="px-2.5 py-1 rounded-lg bg-white/80 dark:bg-sumi-800 border border-washi-300 dark:border-sumi-700 hover:border-sage-500 transition"
+                >
+                  第 {i + 1} 組：{l.themeTitleZh}（{l.durationMinutes}m · {l.status === 'completed' ? '已完成' : `${l.completedModulesCount}/5`}）
+                </Link>
+              ))}
+            </div>
+          </div>
+        )}
 
         {statusNote && <p className="text-xs text-clay-500">{statusNote}</p>}
       </div>

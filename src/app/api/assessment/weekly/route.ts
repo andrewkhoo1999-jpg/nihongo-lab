@@ -13,6 +13,7 @@ import {
 } from '@/lib/db/repositories';
 import { selectCuratedBundle } from '@/lib/curriculum/seed-lessons';
 import { ZoneSchema } from '@/lib/types';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -27,7 +28,9 @@ const SubmitWeeklySchema = z.object({
   durationSeconds: z.number().int().min(0).default(900),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const profile = getOrCreateProfile();
   const recentTopics = listRecentLessons(10).map((l) => l.themeId);
   const unseenBundle = selectCuratedBundle(profile.currentZone, undefined, recentTopics);
@@ -47,6 +50,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = SubmitWeeklySchema.safeParse(body);
@@ -102,6 +107,8 @@ export async function POST(req: NextRequest) {
       zone: parsed.data.zone,
       durationSeconds: parsed.data.durationSeconds,
     });
+
+    await persistToCloudIfConfigured();
 
     return NextResponse.json({
       ok: true,

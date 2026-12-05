@@ -4,11 +4,15 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import type { LearnerProfile } from '@/lib/types';
 import type { PublicCapabilities } from '@/lib/ai/config';
 import type { BudgetStatus } from '@/lib/ai/budget';
+import type { CloudSyncStatus } from '@/lib/db/firestore-sync';
 
 interface AppContextValue {
   profile: LearnerProfile | null;
   capabilities: PublicCapabilities | null;
   budget: BudgetStatus | null;
+  cloudSync: CloudSyncStatus | null;
+  pinRequired: boolean;
+  authenticated: boolean;
   loading: boolean;
   isOnline: boolean;
   refreshAppState: () => Promise<void>;
@@ -19,6 +23,9 @@ const AppContext = createContext<AppContextValue>({
   profile: null,
   capabilities: null,
   budget: null,
+  cloudSync: null,
+  pinRequired: false,
+  authenticated: true,
   loading: true,
   isOnline: true,
   refreshAppState: async () => undefined,
@@ -29,6 +36,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<LearnerProfile | null>(null);
   const [capabilities, setCapabilities] = useState<PublicCapabilities | null>(null);
   const [budget, setBudget] = useState<BudgetStatus | null>(null);
+  const [cloudSync, setCloudSync] = useState<CloudSyncStatus | null>(null);
+  const [pinRequired, setPinRequired] = useState(false);
+  const [authenticated, setAuthenticated] = useState(true);
   const [loading, setLoading] = useState(true);
   const [isOnline, setIsOnline] = useState(true);
 
@@ -39,21 +49,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAppState = useCallback(async () => {
     try {
-      const [profRes, healthRes] = await Promise.all([
-        fetch('/api/profile', { cache: 'no-store' }),
-        fetch('/api/health', { cache: 'no-store' }),
-      ]);
-      if (profRes.ok) {
-        const pJson = await profRes.json();
-        if (pJson.profile) {
-          setProfile(pJson.profile);
-          applyTheme(pJson.profile.themeMode);
-        }
-      }
+      const healthRes = await fetch('/api/health', { cache: 'no-store' });
+      let isAuthed = true;
       if (healthRes.ok) {
         const hJson = await healthRes.json();
         setCapabilities(hJson.capabilities || null);
         setBudget(hJson.budget || null);
+        setCloudSync(hJson.cloudSync || null);
+        setPinRequired(Boolean(hJson.pinRequired));
+        isAuthed = hJson.authenticated !== false;
+        setAuthenticated(isAuthed);
+      }
+
+      if (isAuthed) {
+        const profRes = await fetch('/api/profile', { cache: 'no-store' });
+        if (profRes.ok) {
+          const pJson = await profRes.json();
+          if (pJson.profile) {
+            setProfile(pJson.profile);
+            applyTheme(pJson.profile.themeMode);
+          }
+        }
       }
     } catch {
       // keep existing state when offline
@@ -111,6 +127,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         profile,
         capabilities,
         budget,
+        cloudSync,
+        pinRequired,
+        authenticated,
         loading,
         isOnline,
         refreshAppState,

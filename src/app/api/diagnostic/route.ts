@@ -9,6 +9,7 @@ import {
   updateProfile,
 } from '@/lib/db/repositories';
 import { scoreDiagnostic } from '@/lib/services/assessment-service';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -28,7 +29,9 @@ const DiagnosticActionSchema = z.object({
     .optional(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const profile = getOrCreateProfile();
   const attempt = getLatestDiagnosticAttempt();
   return NextResponse.json({
@@ -40,6 +43,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = DiagnosticActionSchema.safeParse(body);
@@ -61,6 +66,7 @@ export async function POST(req: NextRequest) {
         reinforcementZone: 'zone1',
         challengeZone: 'zone3',
       });
+      await persistToCloudIfConfigured();
       return NextResponse.json({
         ok: true,
         profile: getOrCreateProfile(),
@@ -88,6 +94,7 @@ export async function POST(req: NextRequest) {
         diagnosticStatus: 'in_progress',
         diagnosticProgressStep: step,
       });
+      await persistToCloudIfConfigured();
       return NextResponse.json({ ok: true, profile, savedStep: step });
     }
 
@@ -117,6 +124,8 @@ export async function POST(req: NextRequest) {
       reinforcementZone: scored.reinforcementZone,
       challengeZone: scored.challengeZone,
     });
+
+    await persistToCloudIfConfigured();
 
     return NextResponse.json({
       ok: true,

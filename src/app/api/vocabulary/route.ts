@@ -11,6 +11,7 @@ import {
   computeAllowedNewExpressionsToday,
   selectNextReviewTask,
 } from '@/lib/engine/srs';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -37,7 +38,9 @@ const CreateVocabSchema = z.object({
   sourceLabel: z.string().default('手動儲存'),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const profile = getOrCreateProfile();
   const items = listVocabItems();
   const nowIso = new Date().toISOString();
@@ -62,6 +65,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = CreateVocabSchema.safeParse(body);
@@ -73,6 +78,7 @@ export async function POST(req: NextRequest) {
     }
 
     const result = upsertVocabItem(parsed.data);
+    await persistToCloudIfConfigured();
     return NextResponse.json({
       ok: true,
       item: result.item,
@@ -87,10 +93,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const id = req.nextUrl.searchParams.get('id');
   if (!id) {
     return NextResponse.json({ ok: false, error: '缺少詞彙 id' }, { status: 400 });
   }
   deleteVocabItem(id);
+  await persistToCloudIfConfigured();
   return NextResponse.json({ ok: true });
 }

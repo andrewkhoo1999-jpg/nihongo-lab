@@ -13,6 +13,7 @@ import {
   ZoneSchema,
 } from '@/lib/types';
 import { generateConversationTurn } from '@/lib/services/conversation-engine';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -28,6 +29,8 @@ const SpeakingTurnRequestSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = SpeakingTurnRequestSchema.safeParse(body);
@@ -82,6 +85,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    await persistToCloudIfConfigured();
     return NextResponse.json({
       ok: true,
       userTurn,

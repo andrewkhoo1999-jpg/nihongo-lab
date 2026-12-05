@@ -12,6 +12,7 @@ import {
   SpeakingTurnSchema,
   ZoneSchema,
 } from '@/lib/types';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -29,11 +30,15 @@ const CreateSpeakingSessionSchema = z.object({
   status: z.enum(['in_progress', 'completed']).default('in_progress'),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   return NextResponse.json({ ok: true, sessions: listSpeakingSessions(30) });
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = CreateSpeakingSessionSchema.safeParse(body);
@@ -72,6 +77,7 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    await persistToCloudIfConfigured();
     return NextResponse.json({ ok: true, session });
   } catch (err) {
     return NextResponse.json(

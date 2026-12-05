@@ -11,6 +11,7 @@ import {
   ZoneSchema,
 } from '@/lib/types';
 import { parseSubtitleOrTranscript } from '@/lib/services/immersion-parser';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -25,11 +26,15 @@ const CreateImmersionSchema = z.object({
   unassistedComprehensionPct: z.number().min(0).max(100).nullable().optional(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   return NextResponse.json({ ok: true, items: listImmersionItems() });
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = CreateImmersionSchema.safeParse(body);
@@ -67,6 +72,7 @@ export async function POST(req: NextRequest) {
     };
 
     saveImmersionItem(item);
+    await persistToCloudIfConfigured();
     return NextResponse.json({ ok: true, item });
   } catch (err) {
     return NextResponse.json(

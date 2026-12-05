@@ -3,6 +3,9 @@
  * NEVER import this module into Client Components.
  */
 
+import { isFirebaseConfigured } from '@/lib/db/firestore-sync';
+import { isPinProtectionEnabled } from '@/lib/auth/pin';
+
 export type LlmProviderType = 'openai' | 'gemini' | 'anthropic' | 'openai_compatible' | 'none';
 export type SttProviderType = 'openai' | 'none';
 export type TtsProviderType = 'openai' | 'voicevox' | 'none';
@@ -41,16 +44,23 @@ export interface PublicCapabilities {
   sttProvider: SttProviderType;
   ttsConfigured: boolean;
   ttsProvider: TtsProviderType;
-  storageMode: 'local_sqlite';
-  crossDeviceSyncEnabled: false;
+  storageMode: 'local_sqlite' | 'firebase_firestore';
+  crossDeviceSyncEnabled: boolean;
+  pinProtectionEnabled: boolean;
   limitationsZh: string[];
   dataTransmissionNoticeZh: string[];
 }
 
 export function getProviderConfig(): ProviderRuntimeConfig {
-  const llmProvider = (process.env.LLM_PROVIDER || 'openai').toLowerCase() as LlmProviderType;
+  const llmProvider = (process.env.LLM_PROVIDER || 'gemini').toLowerCase() as LlmProviderType;
   const llmApiKey = (process.env.LLM_API_KEY || '').trim();
-  const llmModel = (process.env.LLM_MODEL || 'gpt-4o-mini').trim();
+  const defaultModelForProvider =
+    llmProvider === 'gemini'
+      ? 'gemini-4-hydrogen'
+      : llmProvider === 'anthropic'
+        ? 'claude-3-5-haiku-latest'
+        : 'gpt-4o-mini';
+  const llmModel = (process.env.LLM_MODEL || defaultModelForProvider).trim();
   const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = llmProvider !== 'none' && llmApiKey.length > 0;
 
@@ -125,8 +135,13 @@ export function getPublicCapabilities(): PublicCapabilities {
     );
   }
 
+  const firebaseEnabled = isFirebaseConfigured();
+  const pinEnabled = isPinProtectionEnabled();
+
   const dataTransmissionNoticeZh: string[] = [
-    '所有學習紀錄、弱點與設定皆儲存在您本機的 SQLite 資料庫（data/nihongo-lab.sqlite）；跟讀錄音預設僅存於瀏覽器本機 IndexedDB。',
+    firebaseEnabled
+      ? '已啟用 Firebase Firestore 雲端資料庫同步：您的個人學習設定、課程紀錄、聽力與口說紀錄、四維度詞彙、文法弱點與真實媒體筆記皆會同步保存至您專屬的 Firebase 專案；跟讀錄音檔預設仍僅存於手機／瀏覽器本機 IndexedDB。'
+      : '目前為本機 SQLite 模式（data/nihongo-lab.sqlite）；跟讀錄音預設僅存於瀏覽器本機 IndexedDB。若部署於雲端並設定 Firebase Firestore，即可永久雲端保存與跨裝置同步。',
   ];
 
   if (cfg.llm.configured) {
@@ -160,8 +175,9 @@ export function getPublicCapabilities(): PublicCapabilities {
     sttProvider: cfg.stt.provider,
     ttsConfigured: cfg.tts.configured,
     ttsProvider: cfg.tts.provider,
-    storageMode: 'local_sqlite',
-    crossDeviceSyncEnabled: false,
+    storageMode: firebaseEnabled ? 'firebase_firestore' : 'local_sqlite',
+    crossDeviceSyncEnabled: firebaseEnabled,
+    pinProtectionEnabled: pinEnabled,
     limitationsZh,
     dataTransmissionNoticeZh,
   };

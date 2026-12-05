@@ -8,6 +8,7 @@ import {
   upsertGrammarWeakness,
 } from '@/lib/db/repositories';
 import { recordGrammarPracticeOutcome } from '@/lib/engine/grammar-graph';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -38,11 +39,15 @@ const GrammarActionSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   return NextResponse.json({ ok: true, items: listGrammarWeaknesses() });
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = GrammarActionSchema.safeParse(body);
@@ -63,6 +68,7 @@ export async function POST(req: NextRequest) {
         naturalExampleReading: parsed.data.naturalExampleReading,
         naturalExampleZh: parsed.data.naturalExampleZh,
       });
+      await persistToCloudIfConfigured();
       return NextResponse.json({ ok: true, item });
     }
 
@@ -77,6 +83,7 @@ export async function POST(req: NextRequest) {
     );
     saveGrammarWeakness(updated);
     recordStudySession({ moduleType: 'review', durationSeconds: 30 });
+    await persistToCloudIfConfigured();
 
     return NextResponse.json({ ok: true, item: updated });
   } catch (err) {

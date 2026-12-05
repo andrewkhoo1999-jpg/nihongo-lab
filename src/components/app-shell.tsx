@@ -41,11 +41,70 @@ const NAV_ITEMS: NavItem[] = [
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { profile, budget, isOnline, patchProfile } = useApp();
+  const { profile, budget, isOnline, pinRequired, authenticated, patchProfile, refreshAppState } = useApp();
   const [moreOpen, setMoreOpen] = useState(false);
+  const [pinInput, setPinInput] = useState('');
+  const [pinErr, setPinErr] = useState<string | null>(null);
+  const [unlocking, setUnlocking] = useState(false);
 
   const isJa = Boolean(profile?.immersionMode);
   const currentZone = profile?.currentZone || 'zone2';
+
+  const handleUnlockPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinInput.trim()) return;
+    setUnlocking(true);
+    setPinErr(null);
+    try {
+      const res = await fetch('/api/auth/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: pinInput }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        setPinErr(json.error || '密碼錯誤');
+        return;
+      }
+      setPinInput('');
+      await refreshAppState();
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  if (pinRequired && !authenticated) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-washi-100 dark:bg-sumi-900 px-4">
+        <form onSubmit={handleUnlockPin} className="card-surface p-7 max-w-sm w-full space-y-4">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-sage-600 text-white flex items-center justify-center font-jp font-semibold text-lg">
+              語
+            </div>
+            <div>
+              <h1 className="font-semibold text-lg">日本語 Lab</h1>
+              <p className="text-xs text-sumi-500">個人學習空間已啟用密碼保護</p>
+            </div>
+          </div>
+          <div>
+            <label className="text-xs text-sumi-500 block mb-1.5">請輸入您的個人存取密碼（APP_ACCESS_PIN）</label>
+            <input
+              type="password"
+              value={pinInput}
+              onChange={(e) => setPinInput(e.target.value)}
+              placeholder="輸入密碼解鎖"
+              autoFocus
+              className="input-field"
+            />
+          </div>
+          {pinErr && <p className="text-xs text-clay-500">{pinErr}</p>}
+          <button type="submit" disabled={unlocking} className="btn-primary w-full">
+            {unlocking ? '驗證中…' : '解鎖並同步學習紀錄'}
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   const isActive = (href: string) =>
     href === '/' ? pathname === '/' : pathname.startsWith(href);

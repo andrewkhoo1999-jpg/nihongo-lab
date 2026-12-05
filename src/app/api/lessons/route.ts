@@ -2,11 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import {
   getLatestUnfinishedLesson,
+  getTodayStudySummary,
   listRecentLessons,
 } from '@/lib/db/repositories';
 import { generateOrLoadDailyLesson } from '@/lib/services/lesson-generator';
 import { DailyDurationSchema, ZoneSchema } from '@/lib/types';
 import { CURRICULUM_TOPICS } from '@/lib/curriculum/topics';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -17,18 +19,24 @@ const CreateLessonSchema = z.object({
   forceNew: z.boolean().optional(),
 });
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   const recent = listRecentLessons(14);
   const unfinished = getLatestUnfinishedLesson();
+  const todaySummary = getTodayStudySummary();
   return NextResponse.json({
     ok: true,
     unfinished,
     recent,
+    todaySummary,
     topics: CURRICULUM_TOPICS,
   });
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
     const parsed = CreateLessonSchema.safeParse(body);
@@ -40,6 +48,9 @@ export async function POST(req: NextRequest) {
     }
 
     const result = await generateOrLoadDailyLesson(parsed.data);
+    if (!result.fromCache) {
+      await persistToCloudIfConfigured();
+    }
     return NextResponse.json({
       ok: true,
       lesson: result.lesson,

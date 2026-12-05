@@ -8,6 +8,7 @@ import {
 } from '@/lib/db/repositories';
 import { SpeakingTurnSchema, ZoneSchema } from '@/lib/types';
 import { evaluateSpeakingPerformance } from '@/lib/services/feedback-evaluator';
+import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
 
 export const runtime = 'nodejs';
 
@@ -23,6 +24,8 @@ const EvaluateRequestSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
+  const denied = await prepareApiRequest(req);
+  if (denied) return denied;
   try {
     const body = await req.json();
     const parsed = EvaluateRequestSchema.safeParse(body);
@@ -76,6 +79,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    await persistToCloudIfConfigured();
     return NextResponse.json({
       ok: true,
       feedback: evalRes.feedback,

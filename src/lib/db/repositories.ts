@@ -222,14 +222,60 @@ export function findCachedDailyLesson(
   durationMinutes: DailyDuration
 ): DailyLessonRecord | null {
   const db = getDb();
+  // Only return an unfinished (in_progress / paused) lesson for today.
+  // Once a lesson is completed, starting again generates a brand-new extra session that stacks!
   const row = db
     .prepare(
       `SELECT * FROM daily_lessons
-       WHERE date_key = ? AND zone = ? AND duration_minutes = ?
+       WHERE date_key = ? AND zone = ? AND duration_minutes = ? AND status IN ('in_progress', 'paused')
        ORDER BY created_at DESC LIMIT 1`
     )
     .get(dateKey, zone, durationMinutes) as Record<string, unknown> | undefined;
   return row ? rowToLesson(row) : null;
+}
+
+export function getTodayStudySummary(dateKey: string = todayDateKey()): {
+  dateKey: string;
+  completedLessonsToday: number;
+  totalLessonsToday: number;
+  plannedMinutesToday: number;
+  loggedMinutesToday: number;
+  lessonsToday: Array<{
+    id: string;
+    themeTitleZh: string;
+    themeTitleJa: string;
+    durationMinutes: number;
+    zone: Zone;
+    status: string;
+    completedModulesCount: number;
+  }>;
+} {
+  const db = getDb();
+  const lessonRows = db
+    .prepare('SELECT * FROM daily_lessons WHERE date_key = ? ORDER BY created_at ASC')
+    .all(dateKey) as Record<string, unknown>[];
+  const lessons = lessonRows.map(rowToLesson);
+
+  const studyRow = db
+    .prepare('SELECT COALESCE(SUM(duration_seconds), 0) as secs FROM study_sessions WHERE date_key = ?')
+    .get(dateKey) as { secs: number };
+
+  return {
+    dateKey,
+    completedLessonsToday: lessons.filter((l) => l.status === 'completed').length,
+    totalLessonsToday: lessons.length,
+    plannedMinutesToday: lessons.reduce((sum, l) => sum + l.durationMinutes, 0),
+    loggedMinutesToday: Number(((studyRow.secs || 0) / 60).toFixed(1)),
+    lessonsToday: lessons.map((l) => ({
+      id: l.id,
+      themeTitleZh: l.content.themeTitleZh,
+      themeTitleJa: l.content.themeTitleJa,
+      durationMinutes: l.durationMinutes,
+      zone: l.zone,
+      status: l.status,
+      completedModulesCount: l.completedModules.length,
+    })),
+  };
 }
 
 export function saveDailyLesson(record: DailyLessonRecord): DailyLessonRecord {
