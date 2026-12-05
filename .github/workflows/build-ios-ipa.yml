@@ -1,0 +1,103 @@
+name: Build iOS IPA (日本語 Lab)
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: '您的日本語 Lab 後端網址（例：https://nihongo-lab-xxxx.onrender.com）'
+        required: false
+        type: string
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'capacitor.config.ts'
+      - 'ios-shell/**'
+      - 'resources/**'
+      - 'scripts/configure-ios.mjs'
+      - '.github/workflows/build-ios-ipa.yml'
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA for Sideloadly
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install npm dependencies
+        run: npm install
+
+      - name: Resolve Capacitor Server URL
+        id: server
+        env:
+          INPUT_URL: ${{ github.event.inputs.server_url }}
+          VAR_URL: ${{ vars.CAPACITOR_SERVER_URL }}
+        run: |
+          URL="${INPUT_URL:-$VAR_URL}"
+          echo "CAPACITOR_SERVER_URL=$URL" >> "$GITHUB_ENV"
+          if [ -z "$URL" ]; then
+            echo "::warning::CAPACITOR_SERVER_URL 未設定，打包出的 App 將顯示離線設定導引頁。"
+          else
+            echo "Target server URL configured."
+          fi
+
+      - name: Generate Capacitor iOS project
+        run: |
+          if [ ! -d "ios" ]; then
+            npx cap add ios
+          fi
+
+      - name: Generate iOS App Icon and Splash Screen
+        run: npm run assets:ios
+
+      - name: Configure iOS Info.plist (Mic, Speech & Display Name)
+        run: npm run configure:ios
+
+      - name: Sync Capacitor iOS plugins & CocoaPods
+        run: |
+          npx cap sync ios
+          if [ ! -d "ios/App/App.xcworkspace" ]; then
+            cd ios/App && pod install
+          fi
+
+      - name: Build unsigned iOS Release app (.app)
+        run: |
+          xcodebuild \
+            -workspace ios/App/App.xcworkspace \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package unsigned .ipa (Payload)
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/App.app"
+          if [ ! -d "$APP_PATH" ]; then
+            echo "ERROR: Built App.app not found at $APP_PATH"
+            exit 1
+          fi
+          mkdir -p build/ipa/Payload
+          cp -R "$APP_PATH" build/ipa/Payload/
+          cd build/ipa
+          zip -r -y "../NihongoLab-iOS.ipa" Payload
+          ls -lh "../NihongoLab-iOS.ipa"
+
+      - name: Upload NihongoLab-iOS.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NihongoLab-iOS-IPA
+          path: build/NihongoLab-iOS.ipa
+          retention-days: 30
