@@ -14,6 +14,7 @@ import type { ReviewModality, ReviewQuality } from '@/lib/engine/srs';
 import {
   playJapaneseSpeech,
   startBrowserJapaneseRecognition,
+  stopJapaneseSpeech,
   type BrowserRecognitionHandle,
 } from '@/lib/speech/client-speech';
 
@@ -54,6 +55,7 @@ export default function ReviewPage() {
   const [revealed, setRevealed] = useState(false);
   const [userOutputJa, setUserOutputJa] = useState('');
   const [isRecording, setIsRecording] = useState(false);
+  const [micError, setMicError] = useState<string | null>(null);
   const recRef = useRef<BrowserRecognitionHandle | null>(null);
 
   // Add vocab form
@@ -154,15 +156,24 @@ export default function ReviewPage() {
     await loadAll();
   };
 
-  const toggleMic = () => {
+  const toggleMic = async () => {
+    setMicError(null);
     if (isRecording) {
       recRef.current?.stop();
+      recRef.current = null;
       setIsRecording(false);
       return;
     }
+    // Stop any playing audio first and wait 120ms so iOS AVAudioSession releases playback cleanly
+    stopJapaneseSpeech();
+    await new Promise((r) => setTimeout(r, 120));
+
     const h = startBrowserJapaneseRecognition({
       onTranscript: (text) => setUserOutputJa(text),
-      onError: () => setIsRecording(false),
+      onError: (msg) => {
+        setMicError(msg);
+        setIsRecording(false);
+      },
       onEnd: () => setIsRecording(false),
     });
     if (h) {
@@ -300,20 +311,29 @@ export default function ReviewPage() {
                     </div>
                     <div className="text-base font-semibold">{activeCard.meaningZh}</div>
                     <div className="text-xs text-sumi-500">情境提示：{activeCard.contextNoteZh}</div>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={toggleMic}
                         className={isRecording ? 'btn-primary bg-clay-500 hover:bg-clay-500 text-xs' : 'btn-secondary text-xs'}
                       >
                         {isRecording ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                        <span>{isRecording ? '停止收音' : '用麥克風口頭造句'}</span>
+                        <span>{isRecording ? '停止收音' : '用麥克風即時口頭造句'}</span>
                       </button>
+                      {isRecording && (
+                        <span className="text-xs text-clay-500 font-medium animate-pulse">
+                          正在即時聽取日文，請直接說話…
+                        </span>
+                      )}
                     </div>
-                    <input
+                    {micError && (
+                      <p className="text-xs text-clay-500">{micError}</p>
+                    )}
+                    <textarea
+                      rows={2}
                       value={userOutputJa}
                       onChange={(e) => setUserOutputJa(e.target.value)}
-                      placeholder="口頭或輸入您的日文造句…"
+                      placeholder="邊講會即時出字（也可直接點這裡用 iPhone 日文鍵盤麥克風聽寫或手動輸入）"
                       className="input-field jp-text"
                     />
                   </div>

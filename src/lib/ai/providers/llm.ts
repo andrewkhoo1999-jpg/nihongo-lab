@@ -250,10 +250,9 @@ export async function generateStructuredJson<T>(
         if (res.ok) {
           const parsedCandidate = (await res.json()) as GeminiApiResponse;
           const candidateText = parsedCandidate.candidates?.[0]?.content?.parts?.[0]?.text || '';
-          if (
-            tryParseJsonLoose(candidateText).ok ||
-            candidate === candidateModels[candidateModels.length - 1]
-          ) {
+          const loose = tryParseJsonLoose(candidateText);
+          const passesSchema = loose.ok && req.schema.safeParse(loose.value).success;
+          if (passesSchema || candidate === candidateModels[candidateModels.length - 1]) {
             succeededJson = parsedCandidate;
             activeModel = candidate;
             break;

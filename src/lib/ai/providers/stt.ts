@@ -83,7 +83,7 @@ export async function transcribeJapaneseAudio(params: {
               ],
               generationConfig: {
                 temperature: 0,
-                maxOutputTokens: 300,
+                maxOutputTokens: 1200,
               },
             }),
           });

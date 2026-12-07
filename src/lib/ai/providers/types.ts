@@ -3,7 +3,7 @@ import type { z } from 'zod';
 export interface LlmJsonRequest<T> {
   systemPrompt: string;
   userPrompt: string;
-  schema: z.ZodType<T>;
+  schema: z.ZodType<T, z.ZodTypeDef, unknown>;
   temperature?: number;
   maxTokens?: number;
   fastMode?: boolean;

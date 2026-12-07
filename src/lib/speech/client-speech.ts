@@ -176,13 +176,13 @@ export function startBrowserJapaneseRecognition(callbacks: {
 
   if (!Ctor) {
     callbacks.onError(
-      '目前瀏覽器不支援 Web Speech API 日文語音辨識（建議使用 Chrome / Edge，或於後端設定 Whisper STT）。您仍可直接輸入日文。'
+      '目前瀏覽器不支援即時日文語音辨識。請直接點輸入框並按 iPhone 日文鍵盤右下角的麥克風聽寫鍵（同樣即時出字！）。'
     );
     return null;
   }
 
   if (!navigator.onLine) {
-    callbacks.onError('目前處於離線狀態，瀏覽器語音辨識需要網路連線。您可以改為手動輸入日文或待連線後重試。');
+    callbacks.onError('目前處於離線狀態，語音辨識需要網路連線。您可以改為手動輸入日文或待連線後重試。');
     return null;
   }
 
@@ -195,53 +195,93 @@ export function startBrowserJapaneseRecognition(callbacks: {
   stopJapaneseSpeech();
 
   let manualStop = false;
-  const recognition = new Ctor();
-  recognition.lang = 'ja-JP';
-  recognition.interimResults = true;
-  // iOS Safari / WKWebView is much more stable with continuous = false
-  recognition.continuous = !isIos;
+  let committedText = '';
+  let latestSegmentText = '';
+  let activeRecognition: SpeechRecognitionLike | null = null;
+  let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  let hasErroredFatally = false;
 
-  recognition.onresult = (event) => {
-    let combined = '';
-    let hasFinal = false;
-    for (let i = 0; i < event.results.length; i++) {
-      combined += event.results[i][0].transcript;
-      if (event.results[i].isFinal) hasFinal = true;
+  const startSession = () => {
+    if (manualStop || hasErroredFatally) return;
+    const recognition = new Ctor();
+    activeRecognition = recognition;
+    recognition.lang = 'ja-JP';
+    recognition.interimResults = true;
+    // On iOS, single-utterance sessions with automatic seamless restart accumulate long speech
+    // cleanly without cutting off or triggering continuous-mode aborts.
+    recognition.continuous = !isIos;
+
+    latestSegmentText = '';
+
+    recognition.onresult = (event) => {
+      let segmentCombined = '';
+      let hasFinal = false;
+      for (let i = 0; i < event.results.length; i++) {
+        segmentCombined += event.results[i][0].transcript;
+        if (event.results[i].isFinal) hasFinal = true;
+      }
+      latestSegmentText = segmentCombined.trim();
+      const fullText = [committedText, latestSegmentText].filter(Boolean).join('');
+      callbacks.onTranscript(fullText, hasFinal);
+    };
+
+    recognition.onerror = (ev) => {
+      if (manualStop && (ev.error === 'aborted' || ev.error === 'no-speech')) {
+        return;
+      }
+      if (ev.error === 'no-speech' && isIos && !manualStop) {
+        // Brief silence between phrases on iOS: allow onend to restart smoothly
+        return;
+      }
+      hasErroredFatally = true;
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        callbacks.onError('麥克風或語音辨識權限遭拒，請到 iPhone「設定 → 日本語 Lab」開啟麥克風與語音辨識權限。');
+      } else if (ev.error === 'network') {
+        callbacks.onError('語音辨識網路中斷，請確認網路連線後重試，或按 iPhone 鍵盤麥克風聽寫。');
+      } else if (ev.error === 'no-speech') {
+        callbacks.onError('未偵測到聲音，請靠近麥克風再試一次。');
+      } else if (ev.error === 'aborted') {
+        callbacks.onError('iOS 語音通道剛切換中斷，請再點一次開始說話（或直接點輸入框用 iPhone 鍵盤麥克風聽寫）。');
+      } else {
+        callbacks.onError(`語音辨識中斷（${ev.error}），請重試或用 iPhone 鍵盤麥克風聽寫。`);
+      }
+    };
+
+    recognition.onend = () => {
+      if (latestSegmentText) {
+        committedText = [committedText, latestSegmentText].filter(Boolean).join('');
+        latestSegmentText = '';
+      }
+      if (!manualStop && !hasErroredFatally && isIos) {
+        // Seamlessly continue listening for multi-sentence Japanese on iOS until user clicks Stop
+        restartTimer = setTimeout(() => {
+          startSession();
+        }, 140);
+        return;
+      }
+      callbacks.onEnd();
+    };
+
+    try {
+      recognition.start();
+    } catch {
+      hasErroredFatally = true;
+      callbacks.onError('無法啟動即時語音辨識，請再點一次重試或使用 iPhone 鍵盤麥克風。');
+      callbacks.onEnd();
     }
-    callbacks.onTranscript(combined.trim(), hasFinal);
   };
 
-  recognition.onerror = (ev) => {
-    if (manualStop && ev.error === 'aborted') {
-      return;
-    }
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-      callbacks.onError('麥克風權限遭拒，請在系統設定允許此 App 使用麥克風後重試。');
-    } else if (ev.error === 'network') {
-      callbacks.onError('語音辨識網路中斷，請確認網路連線後重試，或先手動輸入日文。');
-    } else if (ev.error === 'no-speech') {
-      callbacks.onError('未偵測到聲音，請靠近麥克風再試一次。');
-    } else if (ev.error === 'aborted') {
-      callbacks.onError('iOS 語音通道剛切換中斷，請再點一次開始說話即可（或直接用 iPhone 鍵盤麥克風聽寫）。');
-    } else {
-      callbacks.onError(`語音辨識中斷（${ev.error}），請重試或改手動輸入。`);
-    }
-  };
-
-  recognition.onend = () => callbacks.onEnd();
-
-  try {
-    recognition.start();
-  } catch {
-    callbacks.onError('無法啟動麥克風語音辨識，請檢查瀏覽器權限。');
-    return null;
-  }
+  startSession();
 
   return {
     stop: () => {
       manualStop = true;
+      if (restartTimer) {
+        clearTimeout(restartTimer);
+        restartTimer = null;
+      }
       try {
-        recognition.stop();
+        activeRecognition?.stop();
       } catch {
         // ignore
       }

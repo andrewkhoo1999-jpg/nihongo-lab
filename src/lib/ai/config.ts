@@ -81,13 +81,9 @@ export function getProviderConfig(): ProviderRuntimeConfig {
   const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = llmProvider !== 'none' && llmApiKey.length > 0;
 
-  const inferredSttProvider =
-    process.env.STT_PROVIDER ||
-    (llmProvider === 'gemini' && llmConfigured
-      ? 'gemini'
-      : llmProvider === 'openai' && llmConfigured
-        ? 'openai'
-        : 'none');
+  // Default STT to 'none' so the client uses instant, real-time live speech recognition
+  // (word-by-word preview, zero upload latency). Server STT (openai / gemini) is opt-in via STT_PROVIDER.
+  const inferredSttProvider = process.env.STT_PROVIDER || 'none';
   const sttProvider = inferredSttProvider.toLowerCase() as SttProviderType;
   const sttApiKey = (process.env.STT_API_KEY || llmApiKey).trim();
   const sttDefaultModel = sttProvider === 'gemini' ? llmModel : 'whisper-1';

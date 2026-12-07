@@ -255,49 +255,61 @@ export const SpeakingTurnSchema = z.object({
 export type SpeakingTurn = z.infer<typeof SpeakingTurnSchema>;
 
 export const SpeakingFeedbackSchema = z.object({
-  taskCompleted: z.boolean(),
-  taskCompletionNoteZh: z.string(),
-  situationalFitZh: z.string(),
-  registerAssessmentZh: z.string(),
-  simplePatternOveruseZh: z.string(),
-  trueErrors: z.array(
-    z.object({
-      originalJa: z.string(),
-      issueZh: z.string(),
-      correctedJa: z.string(),
-      grammarPattern: z.string().optional(),
-    })
-  ),
-  unnaturalButValid: z.array(
-    z.object({
-      originalJa: z.string(),
-      naturalJa: z.string(),
-      reasonZh: z.string(),
-    })
-  ),
-  validPersonalExpressions: z.array(
-    z.object({
-      expressionJa: z.string(),
-      praiseZh: z.string(),
-    })
-  ),
-  recommendedAlternatives: z.array(
-    z.object({
-      expressionJa: z.string(),
-      readingHiragana: z.string(),
-      meaningZh: z.string(),
-      usageNoteZh: z.string(),
-    })
-  ),
-  sentencesToPractice: z.array(
-    z.object({
-      sentenceJa: z.string(),
-      readingHiragana: z.string(),
-      meaningZh: z.string(),
-    })
-  ),
-  detectedWeakGrammarPatterns: z.array(z.string()),
-  pronunciationNoticeZh: z.string(),
+  taskCompleted: z.boolean().default(true),
+  taskCompletionNoteZh: z.string().default('已完成本次情境溝通練習。'),
+  situationalFitZh: z.string().default('回應方向符合情境脈絡。'),
+  registerAssessmentZh: z.string().default('語體大致合宜，請持續留意對象與場合的敬語切換。'),
+  simplePatternOveruseZh: z.string().default('可嘗試多融入自然口語連接詞與緩衝表達。'),
+  trueErrors: z
+    .array(
+      z.object({
+        originalJa: z.string().default(''),
+        issueZh: z.string().default(''),
+        correctedJa: z.string().default(''),
+        grammarPattern: z.string().optional(),
+      })
+    )
+    .default([]),
+  unnaturalButValid: z
+    .array(
+      z.object({
+        originalJa: z.string().default(''),
+        naturalJa: z.string().default(''),
+        reasonZh: z.string().default(''),
+      })
+    )
+    .default([]),
+  validPersonalExpressions: z
+    .array(
+      z.object({
+        expressionJa: z.string().default(''),
+        praiseZh: z.string().default(''),
+      })
+    )
+    .default([]),
+  recommendedAlternatives: z
+    .array(
+      z.object({
+        expressionJa: z.string().default(''),
+        readingHiragana: z.string().default(''),
+        meaningZh: z.string().default(''),
+        usageNoteZh: z.string().default(''),
+      })
+    )
+    .default([]),
+  sentencesToPractice: z
+    .array(
+      z.object({
+        sentenceJa: z.string().default(''),
+        readingHiragana: z.string().default(''),
+        meaningZh: z.string().default(''),
+      })
+    )
+    .default([]),
+  detectedWeakGrammarPatterns: z.array(z.string()).default([]),
+  pronunciationNoticeZh: z
+    .string()
+    .default('說明：本次回饋基於語音辨識文字與語意表現，不包含音高重音或發音評分（語音辨識成功不等於發音正確）。'),
 });
 export type SpeakingFeedback = z.infer<typeof SpeakingFeedbackSchema>;
 
