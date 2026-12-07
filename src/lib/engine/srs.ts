@@ -14,29 +14,39 @@ export type ReviewModality =
 
 export type ReviewQuality = 'again' | 'hard' | 'good' | 'easy';
 
-export function createInitialDimensionProgress(nowIso: string, initialScore = 15): DimensionProgress {
+export function createInitialDimensionProgress(
+  dueAtIso: string,
+  initialScore = 15
+): DimensionProgress {
   return {
     score: initialScore,
     intervalDays: 0,
     easeFactor: 2.3,
-    nextReviewAt: nowIso,
+    nextReviewAt: dueAtIso,
     successCount: 0,
     failCount: 0,
     lastReviewedAt: null,
   };
 }
 
+function addHoursIso(baseIso: string, hours: number): string {
+  const dt = new Date(baseIso);
+  dt.setTime(dt.getTime() + hours * 60 * 60 * 1000);
+  return dt.toISOString();
+}
+
 export function createInitialDimensions(
   nowIso: string,
   initialReadingScore = 30
 ): VocabItem['dimensions'] {
-  // Note: Learners with JLPT N2 reading often recognize words visually before hearing or speaking them.
-  // Reading starts slightly higher if discovered from text, but listening & activeSpeaking always start low.
+  // Stagger the 4 dimensions across separate days so a single expression NEVER
+  // appears 4 times back-to-back in short-term memory:
+  // Day 0: listening -> Day 1: instantUnderstanding -> Day 2: activeSpeaking -> Day 3: reading
   return {
-    reading: createInitialDimensionProgress(nowIso, initialReadingScore),
     listening: createInitialDimensionProgress(nowIso, 10),
-    instantUnderstanding: createInitialDimensionProgress(nowIso, 10),
-    activeSpeaking: createInitialDimensionProgress(nowIso, 5),
+    instantUnderstanding: createInitialDimensionProgress(addHoursIso(nowIso, 24), 10),
+    activeSpeaking: createInitialDimensionProgress(addHoursIso(nowIso, 48), 5),
+    reading: createInitialDimensionProgress(addHoursIso(nowIso, 72), initialReadingScore),
   };
 }
 
@@ -104,6 +114,27 @@ export function updateVocabDimension(
     ...item.dimensions,
     [dimension]: updatedDimension,
   };
+
+  // Sibling Burying (Anti-short-term-memory interference):
+  // Reviewing ANY dimension of an expression buries its other 3 sibling dimensions until at least
+  // +18 hours later (next day), so the learner NEVER sees the same word back-to-back in one session!
+  const siblingCooldownIso = addHoursIso(nowIso, quality === 'again' ? 12 : 18);
+  const allDimKeys: VocabDimensionKey[] = [
+    'reading',
+    'listening',
+    'instantUnderstanding',
+    'activeSpeaking',
+  ];
+  for (const siblingKey of allDimKeys) {
+    if (siblingKey === dimension) continue;
+    const sibling = nextDimensions[siblingKey];
+    if (sibling.nextReviewAt < siblingCooldownIso) {
+      nextDimensions[siblingKey] = {
+        ...sibling,
+        nextReviewAt: siblingCooldownIso,
+      };
+    }
+  }
 
   // Track cross-date and cross-context active speaking verification
   const dateKey = nowIso.slice(0, 10);

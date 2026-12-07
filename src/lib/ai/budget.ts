@@ -14,6 +14,8 @@ const LLM_ESTIMATED_PRICE_PER_1M: Record<string, { input: number; output: number
   'gpt-4o': { input: 2.5, output: 10.0 },
   'gemini-4-hydrogen': { input: 0.0, output: 0.0 },
   'gemini-3.8-flash': { input: 0.0, output: 0.0 },
+  'gemini-3.6-flash': { input: 0.0, output: 0.0 },
+  'gemini-3.5-flash-lite': { input: 0.0, output: 0.0 },
   'gemini-2.5-flash': { input: 0.15, output: 0.6 },
   'gemini-2.0-flash': { input: 0.1, output: 0.4 },
   'claude-3-5-haiku-latest': { input: 0.8, output: 4.0 },

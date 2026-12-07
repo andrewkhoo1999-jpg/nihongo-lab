@@ -2,22 +2,6 @@ import { getProviderConfig } from '@/lib/ai/config';
 import { getBudgetStatus, logApiUsage } from '@/lib/ai/budget';
 import type { LlmJsonRequest, LlmJsonResponse } from './types';
 
-export function extractGeminiResponseText(
-  parts?: Array<{ text?: string; thought?: boolean }>
-): string {
-  if (!Array.isArray(parts) || parts.length === 0) return '';
-  const visible = parts
-    .filter((p) => !p.thought && typeof p.text === 'string')
-    .map((p) => p.text || '')
-    .join('')
-    .trim();
-  if (visible) return visible;
-  return parts
-    .map((p) => p.text || '')
-    .join('')
-    .trim();
-}
-
 function extractJsonText(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -45,14 +29,14 @@ async function fetchWithRetry(
         return res;
       }
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 600 * attempt));
+        await new Promise((r) => setTimeout(r, 900 * attempt));
         continue;
       }
       return res;
     } catch (err) {
       lastError = err;
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 600 * attempt));
+        await new Promise((r) => setTimeout(r, 900 * attempt));
       }
     }
   }
@@ -86,6 +70,7 @@ export async function generateStructuredJson<T>(
     let rawContent = '';
     let inputTokens = 0;
     let outputTokens = 0;
+    let activeModel = cfg.model;
 
     if (cfg.provider === 'openai' || cfg.provider === 'openai_compatible') {
       const base = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
@@ -127,65 +112,73 @@ export async function generateStructuredJson<T>(
       const base = (
         cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
       ).replace(/\/$/, '');
-      const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-      const isGemini4Or3 = /gemini-[34]/i.test(cfg.model);
-      const generationConfig: Record<string, unknown> = {
-        temperature: req.temperature ?? 0.5,
-        // Gemini 3/4 thinking models share maxOutputTokens between thoughts and final JSON;
-        // ensure ample headroom so structured JSON is never truncated mid-stream.
-        maxOutputTokens: Math.max(req.maxTokens ?? 4096, 8192),
-        responseMimeType: 'application/json',
-      };
-      if (isGemini4Or3) {
-        generationConfig.thinkingConfig = { thinkingLevel: 'LOW' };
-      }
-      const res = await fetchWithRetry(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: req.systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
-          generationConfig,
-        }),
-      });
 
-      if (!res.ok) {
-        const errBody = await res.text().catch(() => '');
-        const isGeoBlocked = /location is not supported/i.test(errBody);
+      // Try primary Gemini model first; on transient 503/429/404 automatically fail over to free fallback models
+      interface GeminiApiResponse {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
+      }
+      const candidateModels = [cfg.model, ...cfg.fallbackModels];
+      let succeededJson: GeminiApiResponse | null = null;
+      let lastStatus = 0;
+      let lastErrBody = '';
+
+      for (const candidate of candidateModels) {
+        const url = `${base}/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetchWithRetry(
+          url,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: req.systemPrompt }] },
+              contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
+              generationConfig: {
+                temperature: req.temperature ?? 0.5,
+                maxOutputTokens: req.maxTokens ?? 1800,
+                responseMimeType: 'application/json',
+              },
+            }),
+          },
+          2
+        );
+
+        if (res.ok) {
+          succeededJson = (await res.json()) as GeminiApiResponse;
+          activeModel = candidate;
+          break;
+        }
+
+        lastStatus = res.status;
+        lastErrBody = await res.text().catch(() => '');
+
+        // Geo-blocked or invalid API key will fail on all models; stop immediately
+        if (/location is not supported|API key not valid/i.test(lastErrBody)) {
+          break;
+        }
+        // Fail over only on high-demand 503, rate-limit 429, transient 5xx, or retired model 404
+        if (lastStatus !== 503 && lastStatus !== 429 && lastStatus !== 404 && lastStatus < 500) {
+          break;
+        }
+      }
+
+      if (!succeededJson) {
+        const isGeoBlocked = /location is not supported/i.test(lastErrBody);
+        const isHighDemand = lastStatus === 503 || lastStatus === 429 || /high demand|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(lastErrBody);
         return {
           ok: false,
           code: 'provider_error',
           messageZh: isGeoBlocked
             ? 'Gemini API 拒絕目前伺服器所在地區（常見於 Render 歐洲/部分非美國機房）。請將 Render 服務改建立於「Oregon (US West)」美國區域即可正常使用 Gemini 4。'
-            : `Gemini API 回傳錯誤 (${res.status})：${errBody.slice(0, 180)}`,
+            : isHighDemand
+              ? `Google Gemini 伺服器目前尖峰壅塞（已自動嘗試 ${candidateModels.join(' → ')} 仍忙碌中，HTTP ${lastStatus}），通常幾十秒後會恢復，請稍等片刻再按一次送出。`
+              : `Gemini API 回傳錯誤 (${lastStatus})：${lastErrBody.slice(0, 180)}`,
         };
       }
 
-      const json = (await res.json()) as {
-        candidates?: Array<{
-          finishReason?: string;
-          content?: { parts?: Array<{ text?: string; thought?: boolean }> };
-        }>;
-        usageMetadata?: {
-          promptTokenCount?: number;
-          candidatesTokenCount?: number;
-          thoughtsTokenCount?: number;
-        };
-      };
-      const candidate = json.candidates?.[0];
-      rawContent = extractGeminiResponseText(candidate?.content?.parts);
-      if (!rawContent) {
-        return {
-          ok: false,
-          code: 'provider_error',
-          messageZh: `Gemini 回傳內容為空（狀態：${candidate?.finishReason || 'UNKNOWN'}），請再試一次。`,
-        };
-      }
-      inputTokens = json.usageMetadata?.promptTokenCount || Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 3);
-      outputTokens =
-        (json.usageMetadata?.candidatesTokenCount || 0) +
-          (json.usageMetadata?.thoughtsTokenCount || 0) ||
-        Math.ceil(rawContent.length / 3);
+      rawContent = succeededJson.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      inputTokens = succeededJson.usageMetadata?.promptTokenCount || Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 3);
+      outputTokens = succeededJson.usageMetadata?.candidatesTokenCount || Math.ceil(rawContent.length / 3);
     } else if (cfg.provider === 'anthropic') {
       const base = (cfg.baseUrl || 'https://api.anthropic.com/v1').replace(/\/$/, '');
       const res = await fetchWithRetry(`${base}/messages`, {
@@ -225,7 +218,7 @@ export async function generateStructuredJson<T>(
     logApiUsage({
       service: 'llm',
       provider: cfg.provider,
-      model: cfg.model,
+      model: activeModel,
       inputUnits: inputTokens,
       outputUnits: outputTokens,
       cacheHit: false,
@@ -245,7 +238,7 @@ export async function generateStructuredJson<T>(
       ok: true,
       data: validated.data,
       provider: cfg.provider,
-      model: cfg.model,
+      model: activeModel,
       inputTokens,
       outputTokens,
     };

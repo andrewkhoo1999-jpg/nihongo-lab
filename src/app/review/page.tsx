@@ -66,17 +66,22 @@ export default function ReviewPage() {
     contextNoteZh: '',
   });
 
-  const loadAll = async () => {
+  const loadAll = async (justReviewedId?: string) => {
     const [vRes, gRes] = await Promise.all([
       fetch('/api/vocabulary', { cache: 'no-store' }).then((r) => r.json()),
       fetch('/api/grammar', { cache: 'no-store' }).then((r) => r.json()),
     ]);
     if (vRes.ok) {
-      setVocabItems(vRes.items || []);
+      const list: EnrichedVocab[] = vRes.items || [];
+      setVocabItems(list);
       setDueCount(vRes.dueCount || 0);
       setIntakeReason(vRes.intakePolicy?.reasonZh || '');
-      const firstDue = (vRes.items || []).find((i: EnrichedVocab) => i.isDue);
-      setActiveCardId((prev) => prev || firstDue?.id || vRes.items?.[0]?.id || null);
+
+      // Pick the next DUE card that is NOT the card we just reviewed!
+      // When all due cards are finished, set activeCardId = null to show a clean completion state
+      // instead of recycling the same word back-to-back.
+      const dueCards = list.filter((i) => i.isDue && i.id !== justReviewedId);
+      setActiveCardId(dueCards[0]?.id || null);
     }
     if (gRes.ok) {
       setGrammarItems(gRes.items || []);
@@ -102,10 +107,10 @@ export default function ReviewPage() {
       }),
     });
     if (res.ok) {
+      const finishedId = activeCard.id;
       setRevealed(false);
       setUserOutputJa('');
-      setActiveCardId(null);
-      await loadAll();
+      await loadAll(finishedId);
     }
   };
 
@@ -312,6 +317,29 @@ export default function ReviewPage() {
                       className="input-field jp-text"
                     />
                   </div>
+                ) : activeCard.recommendedTask.modality === 'contextual_cloze' && !revealed ? (
+                  <div className="space-y-3">
+                    <div className="text-xs text-sumi-500">
+                      情境填空：先不看答案，依據上下文與中文意思回想空格中的自然日文表達
+                    </div>
+                    <p className="text-base jp-text font-medium">
+                      {activeCard.exampleJa && activeCard.exampleJa.includes(activeCard.expressionJa)
+                        ? activeCard.exampleJa.replace(activeCard.expressionJa, '（ ＿＿＿＿ ）')
+                        : `情境提示：${activeCard.contextNoteZh || activeCard.meaningZh}`}
+                    </p>
+                    <p className="text-xs text-sumi-500">中文語意：{activeCard.meaningZh}</p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playJapaneseSpeech({
+                          textJa: activeCard.exampleJa || activeCard.expressionJa,
+                        })
+                      }
+                      className="btn-secondary text-xs py-1.5"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" /> 需要提示時聽整句語音
+                    </button>
+                  </div>
                 ) : (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -326,9 +354,7 @@ export default function ReviewPage() {
                     </div>
                     {activeCard.exampleJa && (
                       <p className="text-sm jp-text text-sumi-600 dark:text-sumi-300">
-                        {activeCard.recommendedTask.modality === 'contextual_cloze' && !revealed
-                          ? activeCard.exampleJa.replace(activeCard.expressionJa, '（ ＿＿＿ ）')
-                          : activeCard.exampleJa}
+                        {activeCard.exampleJa}
                       </p>
                     )}
                   </div>
@@ -400,6 +426,15 @@ export default function ReviewPage() {
                   </div>
                 </div>
               )}
+            </div>
+          ) : vocabItems.length > 0 ? (
+            <div className="card-surface p-6 text-center space-y-2 border-sage-400/60 bg-sage-50/50 dark:bg-sage-700/15">
+              <div className="inline-flex items-center gap-1.5 text-sage-700 dark:text-sage-200 font-semibold text-sm">
+                <Check className="w-4 h-4" /> 今日到期詞彙複習已全部完成！
+              </div>
+              <p className="text-xs text-sumi-500 max-w-md mx-auto leading-relaxed">
+                為避免同一個詞在短期記憶內連續測驗四個維度而失真，每個表達每天最多安排 1 個維度；其餘維度已自動排程至隔天之後。若想手動重溫特定表達，可直接點擊下方清單。
+              </p>
             </div>
           ) : (
             <div className="card-surface p-6 text-center text-sm text-sumi-500">

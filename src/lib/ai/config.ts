@@ -15,6 +15,7 @@ export interface ProviderRuntimeConfig {
     provider: LlmProviderType;
     apiKey: string;
     model: string;
+    fallbackModels: string[];
     baseUrl: string;
     configured: boolean;
   };
@@ -61,6 +62,22 @@ export function getProviderConfig(): ProviderRuntimeConfig {
         ? 'claude-3-5-haiku-latest'
         : 'gpt-4o-mini';
   const llmModel = (process.env.LLM_MODEL || defaultModelForProvider).trim();
+  const customFallbacks = (process.env.LLM_FALLBACK_MODELS || '')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  const defaultGeminiFallbacks = [
+    'gemini-3.8-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash-lite',
+  ];
+  const fallbackModels = (
+    customFallbacks.length > 0
+      ? customFallbacks
+      : llmProvider === 'gemini'
+        ? defaultGeminiFallbacks
+        : []
+  ).filter((m) => m !== llmModel);
   const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = llmProvider !== 'none' && llmApiKey.length > 0;
 
@@ -99,6 +116,7 @@ export function getProviderConfig(): ProviderRuntimeConfig {
       provider: llmConfigured ? llmProvider : 'none',
       apiKey: llmApiKey,
       model: llmModel,
+      fallbackModels,
       baseUrl: llmBaseUrl,
       configured: llmConfigured,
     },

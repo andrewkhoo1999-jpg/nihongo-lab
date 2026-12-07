@@ -176,47 +176,65 @@ export async function synthesizeJapaneseSpeech(params: {
       const base = (
         cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
       ).replace(/\/$/, '');
-      const url = `${base}/models/${encodeURIComponent(cfg.model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
 
       const stylePrompt =
         params.voiceHint === 'male_casual' || params.voiceHint === 'female_bright'
           ? 'Speak in completely natural, relaxed, everyday conversational Japanese like a real native Tokyo speaker chatting with a friend. Smooth pitch accent, natural phrasing, zero robotic pauses.'
           : 'Speak in warm, natural, fluent everyday Japanese like a real native speaker in Japan. Smooth natural intonation and realistic conversational rhythm, zero robotic pauses.';
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  text: sanitized.text,
-                  speechMetadata: { style: stylePrompt },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: voice,
+      const ttsCandidates = Array.from(
+        new Set([cfg.model, 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'])
+      );
+      let res: Response | null = null;
+      let lastErrTxt = '';
+      for (const ttsModel of ttsCandidates) {
+        const url = `${base}/models/${encodeURIComponent(ttsModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const attemptRes = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: sanitized.text,
+                    speechMetadata: { style: stylePrompt },
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: voice,
+                  },
                 },
               },
             },
-          },
-        }),
-      });
+          }),
+        });
+        if (attemptRes.ok) {
+          res = attemptRes;
+          break;
+        }
+        lastErrTxt = await attemptRes.text().catch(() => '');
+        res = attemptRes;
+        if (/location is not supported|API key not valid/i.test(lastErrTxt)) break;
+        if (attemptRes.status !== 503 && attemptRes.status !== 429 && attemptRes.status < 500) break;
+        await new Promise((r) => setTimeout(r, 700));
+      }
 
-      if (!res.ok) {
-        const errTxt = await res.text().catch(() => '');
+      if (!res || !res.ok) {
+        const isGeoBlocked = /location is not supported/i.test(lastErrTxt);
         return {
           ok: false,
           code: 'provider_error',
           fallbackToBrowserTts: true,
-          messageZh: `Gemini TTS 暫時無法使用 (${res.status})：${errTxt.slice(0, 120)}，已自動改用瀏覽器語音。`,
+          messageZh: isGeoBlocked
+            ? 'Gemini TTS 拒絕目前伺服器地區（請將 Render 改開在 Oregon US West），已暫時退回瀏覽器語音。'
+            : `Gemini TTS 暫時忙碌 (${res?.status || 503})，已自動改用瀏覽器語音。`,
         };
       }
 
