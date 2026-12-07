@@ -101,6 +101,34 @@ export async function generateConversationTurn(params: {
   });
 
   if (!res.ok) {
+    // Graceful recovery: if the live LLM actually replied in natural Japanese plain text
+    // instead of wrapping in JSON (e.g. "かしこまりました。お名前を..."), preserve that genuine AI reply
+    // rather than crashing the learner's live roleplay session.
+    const raw = (res.rawText || '').trim();
+    const looksLikePureJapaneseReply =
+      res.code === 'validation_error' &&
+      raw.length >= 2 &&
+      raw.length <= 500 &&
+      /[\u3040-\u309F\u30A0-\u30FF]/.test(raw) &&
+      !raw.startsWith('{');
+
+    if (looksLikePureJapaneseReply) {
+      return {
+        ok: true,
+        aiTurn: {
+          id: `turn-ai-${Date.now()}`,
+          speaker: 'ai',
+          textJa: raw,
+          furiganaJa: raw,
+          translationZh: '（本次為 AI 直接以純日文回覆）',
+          timestamp: new Date().toISOString(),
+        },
+        guidedHintKeywordsJa: [],
+        shouldWrapUp: remainingTurns <= 1,
+        provider: res.provider || 'gemini',
+        model: res.model || 'fallback',
+      };
+    }
     return res;
   }
 

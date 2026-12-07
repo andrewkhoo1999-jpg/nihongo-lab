@@ -7,7 +7,7 @@ import { isFirebaseConfigured } from '@/lib/db/firestore-sync';
 import { isPinProtectionEnabled } from '@/lib/auth/pin';
 
 export type LlmProviderType = 'openai' | 'gemini' | 'anthropic' | 'openai_compatible' | 'none';
-export type SttProviderType = 'openai' | 'none';
+export type SttProviderType = 'gemini' | 'openai' | 'none';
 export type TtsProviderType = 'gemini' | 'openai' | 'voicevox' | 'none';
 
 export interface ProviderRuntimeConfig {
@@ -81,11 +81,17 @@ export function getProviderConfig(): ProviderRuntimeConfig {
   const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = llmProvider !== 'none' && llmApiKey.length > 0;
 
-  const sttProvider = (
-    process.env.STT_PROVIDER || (llmProvider === 'openai' ? 'openai' : 'none')
-  ).toLowerCase() as SttProviderType;
-  const sttApiKey = (process.env.STT_API_KEY || (sttProvider === 'openai' && llmProvider === 'openai' ? llmApiKey : '')).trim();
-  const sttModel = (process.env.STT_MODEL || 'whisper-1').trim();
+  const inferredSttProvider =
+    process.env.STT_PROVIDER ||
+    (llmProvider === 'gemini' && llmConfigured
+      ? 'gemini'
+      : llmProvider === 'openai' && llmConfigured
+        ? 'openai'
+        : 'none');
+  const sttProvider = inferredSttProvider.toLowerCase() as SttProviderType;
+  const sttApiKey = (process.env.STT_API_KEY || llmApiKey).trim();
+  const sttDefaultModel = sttProvider === 'gemini' ? llmModel : 'whisper-1';
+  const sttModel = (process.env.STT_MODEL || sttDefaultModel).trim();
   const sttBaseUrl = (process.env.STT_BASE_URL || '').trim();
   const sttConfigured = sttProvider !== 'none' && sttApiKey.length > 0;
 

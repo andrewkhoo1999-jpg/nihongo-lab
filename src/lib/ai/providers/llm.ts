@@ -16,6 +16,21 @@ function extractJsonText(raw: string): string {
   return trimmed;
 }
 
+function tryParseJsonLoose(raw: string): { ok: true; value: unknown } | { ok: false } {
+  const extracted = extractJsonText(raw);
+  try {
+    return { ok: true, value: JSON.parse(extracted) };
+  } catch {
+    // Attempt minor cleanup of trailing commas before } or ]
+    const cleaned = extracted.replace(/,\s*([}\]])/g, '$1');
+    try {
+      return { ok: true, value: JSON.parse(cleaned) };
+    } catch {
+      return { ok: false };
+    }
+  }
+}
+
 async function fetchWithRetry(
   url: string,
   init: RequestInit,
@@ -123,6 +138,8 @@ export async function generateStructuredJson<T>(
       let lastStatus = 0;
       let lastErrBody = '';
 
+      const strictSystemPrompt = `${req.systemPrompt}\n\nIMPORTANT: Return ONLY a single valid JSON object. Do NOT output plain text, greetings, or markdown outside the JSON object.`;
+
       for (const candidate of candidateModels) {
         const url = `${base}/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
         const res = await fetchWithRetry(
@@ -131,7 +148,7 @@ export async function generateStructuredJson<T>(
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              systemInstruction: { parts: [{ text: req.systemPrompt }] },
+              systemInstruction: { parts: [{ text: strictSystemPrompt }] },
               contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
               generationConfig: {
                 temperature: req.temperature ?? 0.5,
@@ -144,9 +161,20 @@ export async function generateStructuredJson<T>(
         );
 
         if (res.ok) {
-          succeededJson = (await res.json()) as GeminiApiResponse;
-          activeModel = candidate;
-          break;
+          const parsedCandidate = (await res.json()) as GeminiApiResponse;
+          const candidateText = parsedCandidate.candidates?.[0]?.content?.parts?.[0]?.text || '';
+          // If this model returned plain text instead of JSON and we have another fallback model,
+          // keep it as last resort but try the next model once to get clean structured JSON.
+          if (tryParseJsonLoose(candidateText).ok || candidate === candidateModels[candidateModels.length - 1]) {
+            succeededJson = parsedCandidate;
+            activeModel = candidate;
+            break;
+          }
+          if (!succeededJson) {
+            succeededJson = parsedCandidate;
+            activeModel = candidate;
+          }
+          continue;
         }
 
         lastStatus = res.status;
@@ -224,13 +252,27 @@ export async function generateStructuredJson<T>(
       cacheHit: false,
     });
 
-    const parsedJson = JSON.parse(extractJsonText(rawContent));
-    const validated = req.schema.safeParse(parsedJson);
+    const parsedAttempt = tryParseJsonLoose(rawContent);
+    if (!parsedAttempt.ok) {
+      return {
+        ok: false,
+        code: 'validation_error',
+        messageZh: 'AI 此次未回傳標準 JSON 格式，請重試一次。',
+        rawText: rawContent.trim(),
+        provider: cfg.provider,
+        model: activeModel,
+      };
+    }
+
+    const validated = req.schema.safeParse(parsedAttempt.value);
     if (!validated.success) {
       return {
         ok: false,
         code: 'validation_error',
         messageZh: `AI 回傳結構未通過 Schema 驗證：${validated.error.issues[0]?.message || '格式錯誤'}`,
+        rawText: rawContent.trim(),
+        provider: cfg.provider,
+        model: activeModel,
       };
     }
 

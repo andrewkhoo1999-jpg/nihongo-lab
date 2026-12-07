@@ -2,18 +2,30 @@ import { getProviderConfig } from '@/lib/ai/config';
 import { getBudgetStatus, logApiUsage } from '@/lib/ai/budget';
 import type { SttTranscriptionResult, SttUnavailableResult } from './types';
 
+function normalizeAudioMimeType(rawMime: string, filename: string): string {
+  const cleaned = (rawMime || '').split(';')[0].trim().toLowerCase();
+  if (cleaned.startsWith('audio/')) return cleaned;
+  const lower = (filename || '').toLowerCase();
+  if (lower.endsWith('.mp4') || lower.endsWith('.m4a')) return 'audio/mp4';
+  if (lower.endsWith('.wav')) return 'audio/wav';
+  if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.ogg')) return 'audio/ogg';
+  return 'audio/webm';
+}
+
 export async function transcribeJapaneseAudio(params: {
   audioBlob: Blob;
   filename: string;
   durationSeconds?: number;
 }): Promise<SttTranscriptionResult | SttUnavailableResult> {
-  const cfg = getProviderConfig().stt;
+  const fullCfg = getProviderConfig();
+  const cfg = fullCfg.stt;
   if (!cfg.configured || cfg.provider === 'none') {
     return {
       ok: false,
       code: 'unconfigured',
       fallbackToBrowserStt: true,
-      messageZh: '未設定伺服器 STT（Whisper），請改用瀏覽器原生日文語音辨識（ja-JP）或手動輸入日文。',
+      messageZh: '未設定伺服器 STT，請改用瀏覽器原生日文語音辨識（ja-JP）或手動輸入日文。',
     };
   }
 
@@ -28,6 +40,89 @@ export async function transcribeJapaneseAudio(params: {
   }
 
   try {
+    if (cfg.provider === 'gemini') {
+      const base = (
+        cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
+      ).replace(/\/$/, '');
+      const arrayBuf = await params.audioBlob.arrayBuffer();
+      const base64Audio = Buffer.from(arrayBuf).toString('base64');
+      const mimeType = normalizeAudioMimeType(params.audioBlob.type, params.filename);
+
+      const candidateModels = Array.from(
+        new Set([cfg.model, ...fullCfg.llm.fallbackModels, 'gemini-3.8-flash', 'gemini-3.5-flash-lite'])
+      );
+
+      let lastStatus = 0;
+      let lastErrTxt = '';
+
+      for (const modelName of candidateModels) {
+        const url = `${base}/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: 'Transcribe this Japanese speech accurately into natural Japanese text (kanji/kana). Output ONLY the exact spoken Japanese transcript with NO translation, NO notes, NO romaji, and NO quotation marks. If no clear speech is audible, output an empty string.',
+                  },
+                  {
+                    inlineData: {
+                      mimeType,
+                      data: base64Audio,
+                    },
+                  },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0,
+              maxOutputTokens: 400,
+            },
+          }),
+        });
+
+        if (res.ok) {
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const transcriptJa = (json.candidates?.[0]?.content?.parts?.[0]?.text || '')
+            .replace(/^["「『\s]+|["」』\s]+$/g, '')
+            .trim();
+
+          logApiUsage({
+            service: 'stt',
+            provider: 'gemini',
+            model: modelName,
+            inputUnits: Math.max(5, Math.round(params.durationSeconds ?? 10)),
+            cacheHit: false,
+          });
+
+          return {
+            ok: true,
+            transcriptJa,
+            provider: 'gemini',
+            model: modelName,
+          };
+        }
+
+        lastStatus = res.status;
+        lastErrTxt = await res.text().catch(() => '');
+        if (/location is not supported|API key not valid/i.test(lastErrTxt)) break;
+        if (lastStatus !== 503 && lastStatus !== 429 && lastStatus !== 404 && lastStatus < 500) break;
+        await new Promise((r) => setTimeout(r, 600));
+      }
+
+      return {
+        ok: false,
+        code: 'provider_error',
+        fallbackToBrowserStt: true,
+        messageZh: `Gemini 語音辨識暫時無法使用 (${lastStatus})，請重試或直接手動輸入日文。`,
+      };
+    }
+
+    // OpenAI Whisper / OpenAI-compatible STT
     const base = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
     const formData = new FormData();
     formData.append('file', params.audioBlob, params.filename || 'recording.webm');

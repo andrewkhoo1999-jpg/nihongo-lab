@@ -21,6 +21,9 @@ export type LlmJsonResponse<T> =
       ok: false;
       code: 'unconfigured' | 'budget_exceeded' | 'provider_error' | 'validation_error';
       messageZh: string;
+      rawText?: string;
+      provider?: string;
+      model?: string;
     };
 
 export interface TtsSynthesisResult {

@@ -182,10 +182,20 @@ export function startBrowserJapaneseRecognition(callbacks: {
     return null;
   }
 
+  const isIos =
+    typeof navigator !== 'undefined' &&
+    (/iPad|iPhone|iPod/i.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
+
+  // Release any playing TTS audio first so iOS AVAudioSession does not abort recognition
+  stopJapaneseSpeech();
+
+  let manualStop = false;
   const recognition = new Ctor();
   recognition.lang = 'ja-JP';
   recognition.interimResults = true;
-  recognition.continuous = true;
+  // iOS Safari / WKWebView is much more stable with continuous = false
+  recognition.continuous = !isIos;
 
   recognition.onresult = (event) => {
     let combined = '';
@@ -198,12 +208,17 @@ export function startBrowserJapaneseRecognition(callbacks: {
   };
 
   recognition.onerror = (ev) => {
+    if (manualStop && ev.error === 'aborted') {
+      return;
+    }
     if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-      callbacks.onError('麥克風權限遭拒，請在瀏覽器網址列允許此網站使用麥克風後重試。');
+      callbacks.onError('麥克風權限遭拒，請在系統設定允許此 App 使用麥克風後重試。');
     } else if (ev.error === 'network') {
       callbacks.onError('語音辨識網路中斷，請確認網路連線後重試，或先手動輸入日文。');
     } else if (ev.error === 'no-speech') {
       callbacks.onError('未偵測到聲音，請靠近麥克風再試一次。');
+    } else if (ev.error === 'aborted') {
+      callbacks.onError('iOS 語音通道剛切換中斷，請再點一次開始說話即可（或直接用 iPhone 鍵盤麥克風聽寫）。');
     } else {
       callbacks.onError(`語音辨識中斷（${ev.error}），請重試或改手動輸入。`);
     }
@@ -220,6 +235,7 @@ export function startBrowserJapaneseRecognition(callbacks: {
 
   return {
     stop: () => {
+      manualStop = true;
       try {
         recognition.stop();
       } catch {

@@ -83,6 +83,7 @@ export function SpeakingWorkbench({
 
   // Voice recording + recognition state
   const [isRecording, setIsRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
   const [micError, setMicError] = useState<string | null>(null);
   const [recordings, setRecordings] = useState<StoredRecording[]>([]);
   const [shadowSpeed, setShadowSpeed] = useState(1.0);
@@ -147,6 +148,7 @@ export function SpeakingWorkbench({
 
     if (isRecording) {
       recHandleRef.current?.stop();
+      recHandleRef.current = null;
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         mediaRecorderRef.current.stop();
       }
@@ -155,89 +157,124 @@ export function SpeakingWorkbench({
       return;
     }
 
+    // Always stop TTS playback first and pause briefly so iOS AVAudioSession cleanly switches to mic
+    stopJapaneseSpeech();
+    await new Promise((r) => setTimeout(r, 120));
+
     recordingStartRef.current = Date.now();
     if (target === 'free') {
       setFreeTimerSec(0);
       setFreeTimerActive(true);
     }
 
-    // Start MediaRecorder for real audio capture (IndexedDB shadowing playback & optional Whisper STT)
-    try {
-      if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const mr = new MediaRecorder(stream);
-        mediaChunksRef.current = [];
-        mr.ondataavailable = (e) => {
-          if (e.data.size > 0) mediaChunksRef.current.push(e.data);
-        };
-        mr.onstop = async () => {
-          stream.getTracks().forEach((tr) => tr.stop());
-          const durationSec = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000));
-          const blob = new Blob(mediaChunksRef.current, { type: mr.mimeType || 'audio/webm' });
+    // CRITICAL iOS FIX: NEVER open MediaRecorder and webkitSpeechRecognition simultaneously!
+    // iOS only allows one active mic session at a time (fighting over mic causes "aborted").
+    // - Use MediaRecorder ONLY for shadowing OR when server STT (Gemini/Whisper) is enabled.
+    // - Otherwise use browser SpeechRecognition exclusively without MediaRecorder contention.
+    const useMediaRecorder = target === 'shadowing' || Boolean(capabilities?.sttConfigured);
 
-          if (profile?.keepRecordings !== false && blob.size > 0) {
-            const rec: StoredRecording = {
-              id: `rec-${Date.now()}`,
-              label,
-              contextType:
-                target === 'shadowing'
-                  ? 'shadowing'
-                  : target === 'free'
-                    ? 'free_speaking'
-                    : 'speaking',
-              createdAt: new Date().toISOString(),
-              mimeType: blob.type || 'audio/webm',
-              durationSec,
-              blob,
-            };
-            await saveRecording(rec).catch(() => undefined);
-            listRecordings().then(setRecordings).catch(() => undefined);
-          }
+    if (useMediaRecorder) {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const preferredMime =
+            typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4')
+              ? 'audio/mp4'
+              : typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm')
+                ? 'audio/webm'
+                : '';
+          const mr = preferredMime
+            ? new MediaRecorder(stream, { mimeType: preferredMime })
+            : new MediaRecorder(stream);
+          mediaChunksRef.current = [];
+          mr.ondataavailable = (e) => {
+            if (e.data.size > 0) mediaChunksRef.current.push(e.data);
+          };
+          mr.onstop = async () => {
+            stream.getTracks().forEach((tr) => tr.stop());
+            const durationSec = Math.max(1, Math.round((Date.now() - recordingStartRef.current) / 1000));
+            const mimeType = mr.mimeType || preferredMime || 'audio/mp4';
+            const blob = new Blob(mediaChunksRef.current, { type: mimeType });
 
-          // If server Whisper STT is configured, send audio to /api/speech/stt for high-accuracy Japanese transcription
-          if (capabilities?.sttConfigured && target !== 'shadowing' && blob.size > 0) {
-            const fd = new FormData();
-            fd.append('audio', blob, 'speech.webm');
-            fd.append('durationSeconds', String(durationSec));
-            try {
-              const sttRes = await fetch('/api/speech/stt', { method: 'POST', body: fd });
-              const sttJson = await sttRes.json();
-              if (sttJson.ok && sttJson.transcriptJa) {
-                if (target === 'roleplay') setDraftJa(sttJson.transcriptJa);
-                if (target === 'instant') setInstantReplyJa(sttJson.transcriptJa);
-                if (target === 'free') setFreeTextJa(sttJson.transcriptJa);
-              }
-            } catch {
-              // browser recognition already captured live transcript if available
+            if (profile?.keepRecordings !== false && blob.size > 0) {
+              const rec: StoredRecording = {
+                id: `rec-${Date.now()}`,
+                label,
+                contextType:
+                  target === 'shadowing'
+                    ? 'shadowing'
+                    : target === 'free'
+                      ? 'free_speaking'
+                      : 'speaking',
+                createdAt: new Date().toISOString(),
+                mimeType,
+                durationSec,
+                blob,
+              };
+              await saveRecording(rec).catch(() => undefined);
+              listRecordings().then(setRecordings).catch(() => undefined);
             }
-          }
-        };
-        mediaRecorderRef.current = mr;
-        mr.start();
+
+            if (capabilities?.sttConfigured && target !== 'shadowing' && blob.size > 0) {
+              setTranscribing(true);
+              const ext = mimeType.includes('mp4') ? 'm4a' : 'webm';
+              const fd = new FormData();
+              fd.append('audio', blob, `speech.${ext}`);
+              fd.append('durationSeconds', String(durationSec));
+              try {
+                const sttRes = await fetch('/api/speech/stt', { method: 'POST', body: fd });
+                const sttJson = await sttRes.json();
+                if (sttJson.ok && sttJson.transcriptJa) {
+                  if (target === 'roleplay') setDraftJa(sttJson.transcriptJa);
+                  if (target === 'instant') setInstantReplyJa(sttJson.transcriptJa);
+                  if (target === 'free') setFreeTextJa(sttJson.transcriptJa);
+                } else if (sttJson.ok && !sttJson.transcriptJa) {
+                  setMicError('未辨識到清晰日文語音，請再說一次或手動輸入。');
+                } else if (!sttJson.ok) {
+                  setMicError(sttJson.messageZh || '語音辨識失敗，請重試或手動輸入。');
+                }
+              } catch {
+                setMicError('語音上傳辨識失敗，請檢查網路連線或手動輸入日文。');
+              } finally {
+                setTranscribing(false);
+              }
+            }
+          };
+          mediaRecorderRef.current = mr;
+          mr.start();
+          setIsRecording(true);
+          return;
+        }
+      } catch {
+        setMicError('無法取得麥克風權限，請在 iPhone 設定允許此 App 使用麥克風後重試，或直接輸入日文。');
+        setFreeTimerActive(false);
+        return;
       }
-    } catch {
-      setMicError('無法取得麥克風權限，請在瀏覽器允許麥克風後重試，或改直接輸入日文。');
-      setFreeTimerActive(false);
-      return;
     }
 
-    // Start browser Web Speech API ja-JP live recognition when server STT isn't configured (or as live preview)
-    if (target !== 'shadowing') {
-      const handle = startBrowserJapaneseRecognition({
-        onTranscript: (text) => {
-          if (target === 'roleplay') setDraftJa(text);
-          if (target === 'instant') setInstantReplyJa(text);
-          if (target === 'free') setFreeTextJa(text);
-        },
-        onError: (msg) => setMicError(msg),
-        onEnd: () => {
-          // mediaRecorder handles final stop
-        },
-      });
+    // Fallback path when no server STT is configured: browser Web Speech API exclusively (no mic conflict!)
+    const handle = startBrowserJapaneseRecognition({
+      onTranscript: (text) => {
+        if (target === 'roleplay') setDraftJa(text);
+        if (target === 'instant') setInstantReplyJa(text);
+        if (target === 'free') setFreeTextJa(text);
+      },
+      onError: (msg) => {
+        setMicError(msg);
+        setIsRecording(false);
+        if (target === 'free') setFreeTimerActive(false);
+      },
+      onEnd: () => {
+        setIsRecording(false);
+        if (target === 'free') setFreeTimerActive(false);
+      },
+    });
+    if (handle) {
       recHandleRef.current = handle;
+      setIsRecording(true);
+    } else if (target === 'free') {
+      setFreeTimerActive(false);
     }
-
-    setIsRecording(true);
   };
 
   const ensureRoleplaySession = async (): Promise<string | null> => {
@@ -607,11 +644,18 @@ export function SpeakingWorkbench({
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  disabled={transcribing}
                   onClick={() => startVoiceCapture('roleplay', `情境口說：${scenario.titleZh}`)}
                   className={isRecording ? 'btn-primary bg-clay-500 hover:bg-clay-500' : 'btn-primary'}
                 >
                   {isRecording ? <Square className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-                  <span>{isRecording ? '停止錄音並辨識' : '按住／點擊說日文'}</span>
+                  <span>
+                    {transcribing
+                      ? 'AI 辨識日文語音中…'
+                      : isRecording
+                        ? '停止錄音並辨識'
+                        : '按住／點擊說日文'}
+                  </span>
                 </button>
 
                 <button
