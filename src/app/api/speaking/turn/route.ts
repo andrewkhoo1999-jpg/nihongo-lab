@@ -85,7 +85,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    await persistToCloudIfConfigured();
+    // Sync to Firebase asynchronously during live turns so the user receives the AI reply immediately.
+    // Completed sessions and evaluations still await full cloud persistence.
+    void persistToCloudIfConfigured().catch(() => undefined);
     return NextResponse.json({
       ok: true,
       userTurn,

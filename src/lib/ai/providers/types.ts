@@ -6,6 +6,8 @@ export interface LlmJsonRequest<T> {
   schema: z.ZodType<T>;
   temperature?: number;
   maxTokens?: number;
+  fastMode?: boolean;
+  timeoutMs?: number;
 }
 
 export type LlmJsonResponse<T> =

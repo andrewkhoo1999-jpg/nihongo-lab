@@ -97,7 +97,9 @@ export async function generateConversationTurn(params: {
     userPrompt,
     schema: AiTurnResponseSchema,
     temperature: 0.7,
-    maxTokens: 700,
+    maxTokens: 450,
+    fastMode: true,
+    timeoutMs: 9_000,
   });
 
   if (!res.ok) {

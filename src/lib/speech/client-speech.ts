@@ -36,10 +36,13 @@ export async function playJapaneseSpeech(options: PlaySpeechOptions): Promise<vo
   stopJapaneseSpeech();
   const speed = Math.min(1.4, Math.max(0.7, options.speed ?? 1.0));
 
-  // 1. Try Server TTS first (OpenAI TTS / VOICEVOX with SHA-256 disk cache)
+  // 1. Try Server TTS first (Gemini / OpenAI / VOICEVOX with SHA-256 disk cache) with strict 8.5s timeout
   try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8_500);
     const res = await fetch('/api/speech/tts', {
       method: 'POST',
+      signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         textJa: options.textJa,
@@ -47,6 +50,7 @@ export async function playJapaneseSpeech(options: PlaySpeechOptions): Promise<vo
         speed,
       }),
     });
+    clearTimeout(timer);
 
     const contentType = res.headers.get('content-type') || '';
     if (res.ok && contentType.startsWith('audio/')) {

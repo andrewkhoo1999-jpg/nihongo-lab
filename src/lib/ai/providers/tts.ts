@@ -189,32 +189,42 @@ export async function synthesizeJapaneseSpeech(params: {
       let lastErrTxt = '';
       for (const ttsModel of ttsCandidates) {
         const url = `${base}/models/${encodeURIComponent(ttsModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-        const attemptRes = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: sanitized.text,
-                    speechMetadata: { style: stylePrompt },
-                  },
-                ],
-              },
-            ],
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: voice,
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 7_500);
+        let attemptRes: Response;
+        try {
+          attemptRes = await fetch(url, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: sanitized.text,
+                      speechMetadata: { style: stylePrompt },
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: voice,
+                    },
                   },
                 },
               },
-            },
-          }),
-        });
+            }),
+          });
+        } catch {
+          clearTimeout(timer);
+          continue;
+        }
+        clearTimeout(timer);
         if (attemptRes.ok) {
           res = attemptRes;
           break;
@@ -223,7 +233,6 @@ export async function synthesizeJapaneseSpeech(params: {
         res = attemptRes;
         if (/location is not supported|API key not valid/i.test(lastErrTxt)) break;
         if (attemptRes.status !== 503 && attemptRes.status !== 429 && attemptRes.status < 500) break;
-        await new Promise((r) => setTimeout(r, 700));
       }
 
       if (!res || !res.ok) {

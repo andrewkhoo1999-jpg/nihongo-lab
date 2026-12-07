@@ -57,31 +57,42 @@ export async function transcribeJapaneseAudio(params: {
 
       for (const modelName of candidateModels) {
         const url = `${base}/models/${encodeURIComponent(modelName)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: 'Transcribe this Japanese speech accurately into natural Japanese text (kanji/kana). Output ONLY the exact spoken Japanese transcript with NO translation, NO notes, NO romaji, and NO quotation marks. If no clear speech is audible, output an empty string.',
-                  },
-                  {
-                    inlineData: {
-                      mimeType,
-                      data: base64Audio,
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 10_000);
+        let res: Response;
+        try {
+          res = await fetch(url, {
+            method: 'POST',
+            signal: controller.signal,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    {
+                      text: 'Transcribe this Japanese speech accurately into natural Japanese text (kanji/kana). Output ONLY the exact spoken Japanese transcript with NO translation, NO notes, NO romaji, and NO quotation marks. If no clear speech is audible, output an empty string.',
                     },
-                  },
-                ],
+                    {
+                      inlineData: {
+                        mimeType,
+                        data: base64Audio,
+                      },
+                    },
+                  ],
+                },
+              ],
+              generationConfig: {
+                temperature: 0,
+                maxOutputTokens: 300,
               },
-            ],
-            generationConfig: {
-              temperature: 0,
-              maxOutputTokens: 400,
-            },
-          }),
-        });
+            }),
+          });
+        } catch {
+          clearTimeout(timer);
+          lastStatus = 504;
+          continue;
+        }
+        clearTimeout(timer);
 
         if (res.ok) {
           const json = (await res.json()) as {

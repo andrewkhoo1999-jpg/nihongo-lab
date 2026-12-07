@@ -2,6 +2,33 @@ import { getProviderConfig } from '@/lib/ai/config';
 import { getBudgetStatus, logApiUsage } from '@/lib/ai/budget';
 import type { LlmJsonRequest, LlmJsonResponse } from './types';
 
+// Remember temporarily congested/slow Gemini models for 3 minutes so subsequent
+// speaking turns immediately use the fast healthy model instead of stalling again.
+const modelCooldownUntil = new Map<string, number>();
+const modelsRejectingThinkingBudget = new Set<string>();
+const COOLDOWN_MS = 3 * 60 * 1000;
+
+export function resetModelCooldownsForTesting(): void {
+  modelCooldownUntil.clear();
+  modelsRejectingThinkingBudget.clear();
+}
+
+function orderCandidatesByHealth(models: string[]): string[] {
+  const now = Date.now();
+  const healthy: string[] = [];
+  const cooling: string[] = [];
+  for (const m of models) {
+    const until = modelCooldownUntil.get(m) || 0;
+    if (until > now) cooling.push(m);
+    else healthy.push(m);
+  }
+  return [...healthy, ...cooling];
+}
+
+function markModelCongested(model: string): void {
+  modelCooldownUntil.set(model, Date.now() + COOLDOWN_MS);
+}
+
 function extractJsonText(raw: string): string {
   const trimmed = raw.trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -21,7 +48,6 @@ function tryParseJsonLoose(raw: string): { ok: true; value: unknown } | { ok: fa
   try {
     return { ok: true, value: JSON.parse(extracted) };
   } catch {
-    // Attempt minor cleanup of trailing commas before } or ]
     const cleaned = extracted.replace(/,\s*([}\]])/g, '$1');
     try {
       return { ok: true, value: JSON.parse(cleaned) };
@@ -31,31 +57,46 @@ function tryParseJsonLoose(raw: string): { ok: true; value: unknown } | { ok: fa
   }
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchWithRetry(
   url: string,
   init: RequestInit,
-  maxAttempts = 2
+  maxAttempts = 2,
+  timeoutMs = 20_000
 ): Promise<Response> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      const res = await fetch(url, init);
+      const res = await fetchWithTimeout(url, init, timeoutMs);
       if (res.ok || (res.status < 500 && res.status !== 429)) {
         return res;
       }
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 900 * attempt));
+        await new Promise((r) => setTimeout(r, 600 * attempt));
         continue;
       }
       return res;
     } catch (err) {
       lastError = err;
       if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 900 * attempt));
+        await new Promise((r) => setTimeout(r, 600 * attempt));
       }
     }
   }
-  throw lastError instanceof Error ? lastError : new Error('Network request failed');
+  throw lastError instanceof Error ? lastError : new Error('Request timed out or failed');
 }
 
 export async function generateStructuredJson<T>(
@@ -81,6 +122,8 @@ export async function generateStructuredJson<T>(
     };
   }
 
+  const perAttemptTimeoutMs = req.timeoutMs ?? (req.fastMode ? 9_000 : 22_000);
+
   try {
     let rawContent = '';
     let inputTokens = 0;
@@ -89,23 +132,28 @@ export async function generateStructuredJson<T>(
 
     if (cfg.provider === 'openai' || cfg.provider === 'openai_compatible') {
       const base = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
-      const res = await fetchWithRetry(`${base}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${cfg.apiKey}`,
+      const res = await fetchWithRetry(
+        `${base}/chat/completions`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            temperature: req.temperature ?? 0.5,
+            max_tokens: req.maxTokens ?? 1800,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: req.systemPrompt },
+              { role: 'user', content: req.userPrompt },
+            ],
+          }),
         },
-        body: JSON.stringify({
-          model: cfg.model,
-          temperature: req.temperature ?? 0.5,
-          max_tokens: req.maxTokens ?? 1800,
-          response_format: { type: 'json_object' },
-          messages: [
-            { role: 'system', content: req.systemPrompt },
-            { role: 'user', content: req.userPrompt },
-          ],
-        }),
-      });
+        2,
+        perAttemptTimeoutMs
+      );
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
@@ -128,12 +176,13 @@ export async function generateStructuredJson<T>(
         cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
       ).replace(/\/$/, '');
 
-      // Try primary Gemini model first; on transient 503/429/404 automatically fail over to free fallback models
       interface GeminiApiResponse {
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
         usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
       }
-      const candidateModels = [cfg.model, ...cfg.fallbackModels];
+
+      const rawCandidates = [cfg.model, ...cfg.fallbackModels];
+      const candidateModels = orderCandidatesByHealth(rawCandidates);
       let succeededJson: GeminiApiResponse | null = null;
       let lastStatus = 0;
       let lastErrBody = '';
@@ -142,30 +191,69 @@ export async function generateStructuredJson<T>(
 
       for (const candidate of candidateModels) {
         const url = `${base}/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-        const res = await fetchWithRetry(
-          url,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              systemInstruction: { parts: [{ text: strictSystemPrompt }] },
-              contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
-              generationConfig: {
-                temperature: req.temperature ?? 0.5,
-                maxOutputTokens: req.maxTokens ?? 1800,
-                responseMimeType: 'application/json',
-              },
-            }),
-          },
-          2
-        );
+        const useNoThinking = Boolean(req.fastMode) && !modelsRejectingThinkingBudget.has(candidate);
+
+        const buildBody = (includeThinkingZero: boolean) =>
+          JSON.stringify({
+            systemInstruction: { parts: [{ text: strictSystemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
+            generationConfig: {
+              temperature: req.temperature ?? 0.5,
+              maxOutputTokens: req.maxTokens ?? 1800,
+              responseMimeType: 'application/json',
+              ...(includeThinkingZero ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
+          });
+
+        let res: Response;
+        try {
+          // 1 fast bounded attempt per model when we have multiple candidates (prevents 5-minute hangs!)
+          res = await fetchWithTimeout(
+            url,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: buildBody(useNoThinking),
+            },
+            perAttemptTimeoutMs
+          );
+
+          // If this model doesn't support thinkingBudget: 0, immediately retry without it
+          if (res.status === 400 && useNoThinking) {
+            const errCheck = await res.text().catch(() => '');
+            if (/thinking/i.test(errCheck)) {
+              modelsRejectingThinkingBudget.add(candidate);
+              res = await fetchWithTimeout(
+                url,
+                {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: buildBody(false),
+                },
+                perAttemptTimeoutMs
+              );
+            } else {
+              lastStatus = 400;
+              lastErrBody = errCheck;
+              if (/location is not supported|API key not valid/i.test(lastErrBody)) break;
+              continue;
+            }
+          }
+        } catch (err) {
+          // Timed out or network abort -> mark congested and fail over immediately!
+          markModelCongested(candidate);
+          lastStatus = 504;
+          lastErrBody = err instanceof Error ? err.message : 'timeout';
+          continue;
+        }
 
         if (res.ok) {
           const parsedCandidate = (await res.json()) as GeminiApiResponse;
           const candidateText = parsedCandidate.candidates?.[0]?.content?.parts?.[0]?.text || '';
-          // If this model returned plain text instead of JSON and we have another fallback model,
-          // keep it as last resort but try the next model once to get clean structured JSON.
-          if (tryParseJsonLoose(candidateText).ok || candidate === candidateModels[candidateModels.length - 1]) {
+          if (
+            tryParseJsonLoose(candidateText).ok ||
+            candidate === candidateModels[candidateModels.length - 1]
+          ) {
             succeededJson = parsedCandidate;
             activeModel = candidate;
             break;
@@ -180,50 +268,67 @@ export async function generateStructuredJson<T>(
         lastStatus = res.status;
         lastErrBody = await res.text().catch(() => '');
 
-        // Geo-blocked or invalid API key will fail on all models; stop immediately
         if (/location is not supported|API key not valid/i.test(lastErrBody)) {
           break;
         }
-        // Fail over only on high-demand 503, rate-limit 429, transient 5xx, or retired model 404
-        if (lastStatus !== 503 && lastStatus !== 429 && lastStatus !== 404 && lastStatus < 500) {
-          break;
+
+        if (lastStatus === 503 || lastStatus === 429 || lastStatus >= 500) {
+          markModelCongested(candidate);
+          continue;
         }
+        if (lastStatus === 404) {
+          markModelCongested(candidate);
+          continue;
+        }
+        break;
       }
 
       if (!succeededJson) {
         const isGeoBlocked = /location is not supported/i.test(lastErrBody);
-        const isHighDemand = lastStatus === 503 || lastStatus === 429 || /high demand|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(lastErrBody);
+        const isHighDemand =
+          lastStatus === 503 ||
+          lastStatus === 504 ||
+          lastStatus === 429 ||
+          /high demand|UNAVAILABLE|RESOURCE_EXHAUSTED|abort|timeout/i.test(lastErrBody);
         return {
           ok: false,
           code: 'provider_error',
           messageZh: isGeoBlocked
             ? 'Gemini API 拒絕目前伺服器所在地區（常見於 Render 歐洲/部分非美國機房）。請將 Render 服務改建立於「Oregon (US West)」美國區域即可正常使用 Gemini 4。'
             : isHighDemand
-              ? `Google Gemini 伺服器目前尖峰壅塞（已自動嘗試 ${candidateModels.join(' → ')} 仍忙碌中，HTTP ${lastStatus}），通常幾十秒後會恢復，請稍等片刻再按一次送出。`
+              ? `Google Gemini 伺服器目前尖峰壅塞（已快速切換嘗試 ${candidateModels.join(' → ')}，HTTP ${lastStatus}），請稍等 10 秒再按一次送出。`
               : `Gemini API 回傳錯誤 (${lastStatus})：${lastErrBody.slice(0, 180)}`,
         };
       }
 
       rawContent = succeededJson.candidates?.[0]?.content?.parts?.[0]?.text || '';
-      inputTokens = succeededJson.usageMetadata?.promptTokenCount || Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 3);
-      outputTokens = succeededJson.usageMetadata?.candidatesTokenCount || Math.ceil(rawContent.length / 3);
+      inputTokens =
+        succeededJson.usageMetadata?.promptTokenCount ||
+        Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 3);
+      outputTokens =
+        succeededJson.usageMetadata?.candidatesTokenCount || Math.ceil(rawContent.length / 3);
     } else if (cfg.provider === 'anthropic') {
       const base = (cfg.baseUrl || 'https://api.anthropic.com/v1').replace(/\/$/, '');
-      const res = await fetchWithRetry(`${base}/messages`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': cfg.apiKey,
-          'anthropic-version': '2023-06-01',
+      const res = await fetchWithRetry(
+        `${base}/messages`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': cfg.apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            max_tokens: req.maxTokens ?? 1800,
+            temperature: req.temperature ?? 0.5,
+            system: `${req.systemPrompt}\nReturn ONLY valid JSON without markdown fences.`,
+            messages: [{ role: 'user', content: req.userPrompt }],
+          }),
         },
-        body: JSON.stringify({
-          model: cfg.model,
-          max_tokens: req.maxTokens ?? 1800,
-          temperature: req.temperature ?? 0.5,
-          system: `${req.systemPrompt}\nReturn ONLY valid JSON without markdown fences.`,
-          messages: [{ role: 'user', content: req.userPrompt }],
-        }),
-      });
+        2,
+        perAttemptTimeoutMs
+      );
 
       if (!res.ok) {
         const errBody = await res.text().catch(() => '');
