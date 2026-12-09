@@ -142,7 +142,7 @@ export async function generateStructuredJson<T>(
     };
   }
 
-  const perAttemptTimeoutMs = req.timeoutMs ?? (req.fastMode ? 9_000 : 22_000);
+  const perAttemptTimeoutMs = req.timeoutMs ?? (req.fastMode ? 18_000 : 35_000);
 
   try {
     let rawContent = '';
@@ -206,40 +206,47 @@ export async function generateStructuredJson<T>(
       let succeededJson: GeminiApiResponse | null = null;
       let lastStatus = 0;
       let lastErrBody = '';
+      const attemptTrace: string[] = [];
 
       const strictSystemPrompt = `${req.systemPrompt}\n\nIMPORTANT: Return ONLY a single valid JSON object. Do NOT output plain text, greetings, or markdown outside the JSON object.`;
 
       for (const candidate of candidateModels) {
         const url = `${base}/models/${encodeURIComponent(candidate)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-        const useNoThinking = Boolean(req.fastMode) && !modelsRejectingThinkingBudget.has(candidate);
+        const useMinimalThinking = Boolean(req.fastMode) && !modelsRejectingThinkingBudget.has(candidate);
+        const isModernGemini = /gemini-[34]|gemini-flash-latest/i.test(candidate);
 
-        const buildBody = (includeThinkingZero: boolean) =>
-          JSON.stringify({
+        const buildBody = (includeThinkingOpt: boolean) => {
+          const thinkingConfig = includeThinkingOpt
+            ? isModernGemini
+              ? { thinkingLevel: 'minimal' }
+              : { thinkingBudget: 0 }
+            : undefined;
+          return JSON.stringify({
             systemInstruction: { parts: [{ text: strictSystemPrompt }] },
             contents: [{ role: 'user', parts: [{ text: req.userPrompt }] }],
             generationConfig: {
               temperature: req.temperature ?? 0.5,
               maxOutputTokens: req.maxTokens ?? 1800,
               responseMimeType: 'application/json',
-              ...(includeThinkingZero ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              ...(thinkingConfig ? { thinkingConfig } : {}),
             },
           });
+        };
 
         let res: Response;
         try {
-          // 1 fast bounded attempt per model when we have multiple candidates (prevents 5-minute hangs!)
           res = await fetchWithTimeout(
             url,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: buildBody(useNoThinking),
+              body: buildBody(useMinimalThinking),
             },
             perAttemptTimeoutMs
           );
 
-          // If this model doesn't support thinkingBudget: 0, immediately retry without it
-          if (res.status === 400 && useNoThinking) {
+          // If this model rejects thinkingLevel/thinkingBudget, immediately retry cleanly without it
+          if (res.status === 400 && useMinimalThinking) {
             const errCheck = await res.text().catch(() => '');
             if (/thinking/i.test(errCheck)) {
               modelsRejectingThinkingBudget.add(candidate);
@@ -255,15 +262,16 @@ export async function generateStructuredJson<T>(
             } else {
               lastStatus = 400;
               lastErrBody = errCheck;
+              attemptTrace.push(`${candidate}:400`);
               if (/location is not supported|API key not valid/i.test(lastErrBody)) break;
               continue;
             }
           }
         } catch (err) {
-          // Timed out or network abort -> mark congested and fail over immediately!
           markModelCongested(candidate);
           lastStatus = 504;
           lastErrBody = err instanceof Error ? err.message : 'timeout';
+          attemptTrace.push(`${candidate}:timeout`);
           continue;
         }
 
@@ -286,16 +294,13 @@ export async function generateStructuredJson<T>(
 
         lastStatus = res.status;
         lastErrBody = await res.text().catch(() => '');
+        attemptTrace.push(`${candidate}:${lastStatus}`);
 
         if (/location is not supported|API key not valid/i.test(lastErrBody)) {
           break;
         }
 
-        if (lastStatus === 503 || lastStatus === 429 || lastStatus >= 500) {
-          markModelCongested(candidate);
-          continue;
-        }
-        if (lastStatus === 404) {
+        if (lastStatus === 503 || lastStatus === 429 || lastStatus >= 500 || lastStatus === 404) {
           markModelCongested(candidate);
           continue;
         }
@@ -315,8 +320,8 @@ export async function generateStructuredJson<T>(
           messageZh: isGeoBlocked
             ? 'Gemini API 拒絕目前伺服器所在地區（常見於 Render 歐洲/部分非美國機房）。請將 Render 服務改建立於「Oregon (US West)」美國區域即可正常使用 Gemini 4。'
             : isHighDemand
-              ? `Google Gemini 伺服器目前尖峰壅塞（已快速切換嘗試 ${candidateModels.join(' → ')}，HTTP ${lastStatus}），請稍等 10 秒再按一次送出。`
-              : `Gemini API 回傳錯誤 (${lastStatus})：${lastErrBody.slice(0, 180)}`,
+              ? `Google Gemini 伺服器目前忙碌或超時（嘗試紀錄：${attemptTrace.join(', ')}），請稍等 10 秒再按一次送出。`
+              : `Gemini API 回傳錯誤 (${lastStatus}；${attemptTrace.join(', ')})：${lastErrBody.slice(0, 180)}`,
         };
       }
 
