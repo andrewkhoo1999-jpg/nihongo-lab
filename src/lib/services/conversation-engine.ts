@@ -12,11 +12,11 @@ import { buildLearnerContextSummary } from './learner-context';
 
 const AiTurnResponseSchema = z.object({
   replyJa: z.string().min(1),
-  furiganaJa: z.string().min(1),
-  translationZh: z.string().min(1),
+  furiganaJa: z.string().default(''),
+  translationZh: z.string().default(''),
   immediateNoteZh: z.string().optional(),
-  guidedHintKeywordsJa: z.array(z.string()).optional(),
-  shouldWrapUp: z.boolean(),
+  guidedHintKeywordsJa: z.array(z.string()).default([]),
+  shouldWrapUp: z.boolean().default(false),
 });
 
 export type ConversationTurnResult =

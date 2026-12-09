@@ -43,14 +43,34 @@ function extractJsonText(raw: string): string {
   return trimmed;
 }
 
+/**
+ * Recursively strips `null` properties from AI JSON objects and `null` elements from arrays
+ * so Zod `.optional()` and `.default(...)` handle Gemini's frequent explicit `null` outputs
+ * without throwing "Expected string/array, received null".
+ */
+export function stripNullValues(input: unknown): unknown {
+  if (Array.isArray(input)) {
+    return input.filter((v) => v !== null && v !== undefined).map(stripNullValues);
+  }
+  if (input && typeof input === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+      if (v === null || v === undefined) continue;
+      out[k] = stripNullValues(v);
+    }
+    return out;
+  }
+  return input;
+}
+
 function tryParseJsonLoose(raw: string): { ok: true; value: unknown } | { ok: false } {
   const extracted = extractJsonText(raw);
   try {
-    return { ok: true, value: JSON.parse(extracted) };
+    return { ok: true, value: stripNullValues(JSON.parse(extracted)) };
   } catch {
     const cleaned = extracted.replace(/,\s*([}\]])/g, '$1');
     try {
-      return { ok: true, value: JSON.parse(cleaned) };
+      return { ok: true, value: stripNullValues(JSON.parse(cleaned)) };
     } catch {
       return { ok: false };
     }
