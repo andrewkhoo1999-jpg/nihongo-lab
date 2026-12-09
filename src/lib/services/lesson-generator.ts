@@ -126,11 +126,12 @@ export async function generateOrLoadDailyLesson(params: {
       CURRICULUM_TOPICS.find((t) => t.supportedZones.includes(zone) && !avoidTopics.includes(t.id)) ||
       CURRICULUM_TOPICS[2];
 
-  const llmCfg = getProviderConfig().llm;
+  const fullCfg = getProviderConfig();
+  const hasAnyLlm = fullCfg.llm.configured || fullCfg.backupLlm.configured;
   let content: DailyLessonContent | null = null;
   let aiNoteZh = '';
 
-  if (llmCfg.configured) {
+  if (hasAnyLlm) {
     const learnerSummary = buildLearnerContextSummary();
     const systemPrompt = [
       'You are an expert Japanese SLA curriculum designer for a single Traditional-Chinese-speaking Malaysian learner (TOEIC 810, passed JLPT N2 100/180, likes live-action Japanese dramas/YouTube/podcasts, dislikes anime).',
@@ -300,13 +301,17 @@ export async function generateOrLoadDailyLesson(params: {
   if (!content) {
     const bundle = selectCuratedBundle(zone, params.topicId, avoidTopics);
     const bundleTopic = findTopicById(bundle.topicId);
+    const topicFallbackNote =
+      params.topicId && bundle.topicId !== params.topicId
+        ? `（您選擇的主題「${chosenTopic.titleZh}」因 AI 暫時壅塞無法即時生成，已先為您輪換內建精選主題「${bundleTopic.titleZh}」避免重複。）`
+        : '';
     content = {
       themeId: bundle.topicId,
       themeTitleZh: bundleTopic.titleZh,
       themeTitleJa: bundleTopic.titleJa,
       zone: bundle.zone,
       sourceType: 'curated_builtin',
-      generationNoteZh: aiNoteZh,
+      generationNoteZh: `${aiNoteZh}${topicFallbackNote}`,
       allocation,
       listening: bundle.listening,
       instantPrompts: bundle.instantPrompts,

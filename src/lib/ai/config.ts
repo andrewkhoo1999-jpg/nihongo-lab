@@ -49,6 +49,9 @@ export interface PublicCapabilities {
   llmConfigured: boolean;
   llmProvider: LlmProviderType;
   llmModel: string | null;
+  backupLlmConfigured: boolean;
+  backupLlmModel: string | null;
+  backupLlmKeyFormatWarningZh: string | null;
   sttConfigured: boolean;
   sttProvider: SttProviderType;
   ttsConfigured: boolean;
@@ -227,10 +230,24 @@ export function getPublicCapabilities(): PublicCapabilities {
     );
   }
 
+  let backupLlmKeyFormatWarningZh: string | null = null;
+  if (cfg.backupLlm.configured) {
+    const k = cfg.backupLlm.apiKey;
+    const isGroq = cfg.backupLlm.baseUrl.includes('groq.com');
+    if (k.includes('...') || k.length < 20) {
+      backupLlmKeyFormatWarningZh = '偵測到 BACKUP_LLM_API_KEY 長度異常或含有「...」，可能複製到了網頁遮罩縮略字，請重新產生並按 Copy 按鈕完整貼上。';
+    } else if (isGroq && !k.startsWith('gsk_')) {
+      backupLlmKeyFormatWarningZh = 'Groq API Key 必須以「gsk_」開頭，您貼上的金鑰開頭似乎少了字元（例如少了 gs），請重新完整複製貼上。';
+    }
+  }
+
   return {
     llmConfigured: cfg.llm.configured,
     llmProvider: cfg.llm.provider,
     llmModel: cfg.llm.configured ? cfg.llm.model : null,
+    backupLlmConfigured: cfg.backupLlm.configured,
+    backupLlmModel: cfg.backupLlm.configured ? cfg.backupLlm.model : null,
+    backupLlmKeyFormatWarningZh,
     sttConfigured: cfg.stt.configured,
     sttProvider: cfg.stt.provider,
     ttsConfigured: cfg.tts.configured,

@@ -30,7 +30,8 @@ function markModelCongested(model: string): void {
 }
 
 function extractJsonText(raw: string): string {
-  const trimmed = raw.trim();
+  // Strip <think>...</think> reasoning blocks emitted by Qwen / reasoning models
+  const trimmed = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   if (fenced && fenced[1]) {
     return fenced[1].trim();
@@ -146,38 +147,57 @@ export async function generateStructuredJson<T>(
 
   const perAttemptTimeoutMs = req.timeoutMs ?? (req.fastMode ? 18_000 : 35_000);
 
+  const backupTrace: string[] = [];
+
   async function tryOpenAiCompatibleBackup(): Promise<LlmJsonResponse<T> | null> {
     if (!backupCfg.configured) return null;
     const base = backupCfg.baseUrl.replace(/\/$/, '');
     const candidates = orderCandidatesByHealth([backupCfg.model, ...backupCfg.fallbackModels]);
     for (const modelName of candidates) {
       try {
-        const res = await fetchWithTimeout(
-          `${base}/chat/completions`,
-          {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${backupCfg.apiKey}`,
+        const makeRequest = (withJsonFormat: boolean) =>
+          fetchWithTimeout(
+            `${base}/chat/completions`,
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${backupCfg.apiKey}`,
+              },
+              body: JSON.stringify({
+                model: modelName,
+                temperature: req.temperature ?? 0.5,
+                max_tokens: req.maxTokens ?? 1800,
+                ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+                messages: [
+                  {
+                    role: 'system',
+                    content: `${req.systemPrompt}\n\nIMPORTANT: Output ONLY a single valid JSON object (no markdown, no explanation).`,
+                  },
+                  { role: 'user', content: req.userPrompt },
+                ],
+              }),
             },
-            body: JSON.stringify({
-              model: modelName,
-              temperature: req.temperature ?? 0.5,
-              max_tokens: req.maxTokens ?? 1800,
-              response_format: { type: 'json_object' },
-              messages: [
-                {
-                  role: 'system',
-                  content: `${req.systemPrompt}\n\nIMPORTANT: Output ONLY a single valid JSON object.`,
-                },
-                { role: 'user', content: req.userPrompt },
-              ],
-            }),
-          },
-          req.fastMode ? 14_000 : 28_000
-        );
+            req.fastMode ? 14_000 : 28_000
+          );
+
+        let res = await makeRequest(true);
+        if (res.status === 400) {
+          const err400 = await res.text().catch(() => '');
+          if (/json|response_format/i.test(err400)) {
+            res = await makeRequest(false);
+          } else {
+            backupTrace.push(`backup:${modelName}:400`);
+            continue;
+          }
+        }
 
         if (!res.ok) {
+          backupTrace.push(`backup:${modelName}:${res.status}`);
+          if (res.status === 401 || res.status === 403) {
+            // Invalid API key: stop trying remaining backup models
+            break;
+          }
           if (res.status === 429 || res.status >= 500 || res.status === 404) {
             markModelCongested(modelName);
           }
@@ -202,9 +222,15 @@ export async function generateStructuredJson<T>(
         });
 
         const parsed = tryParseJsonLoose(raw);
-        if (!parsed.ok) continue;
+        if (!parsed.ok) {
+          backupTrace.push(`backup:${modelName}:non_json`);
+          continue;
+        }
         const validated = req.schema.safeParse(parsed.value);
-        if (!validated.success) continue;
+        if (!validated.success) {
+          backupTrace.push(`backup:${modelName}:schema`);
+          continue;
+        }
 
         return {
           ok: true,
@@ -215,6 +241,7 @@ export async function generateStructuredJson<T>(
           outputTokens: outTok,
         };
       } catch {
+        backupTrace.push(`backup:${modelName}:timeout`);
         markModelCongested(modelName);
         continue;
       }
@@ -424,14 +451,18 @@ export async function generateStructuredJson<T>(
           lastStatus === 504 ||
           lastStatus === 429 ||
           /high demand|UNAVAILABLE|RESOURCE_EXHAUSTED|abort|timeout/i.test(lastErrBody);
+        const fullTrace = [...attemptTrace, ...backupTrace].join(', ');
+        const hasBackup401 = backupTrace.some((t) => t.endsWith(':401') || t.endsWith(':403'));
         return {
           ok: false,
           code: 'provider_error',
           messageZh: isGeoBlocked
             ? 'Gemini API 拒絕目前伺服器所在地區（常見於 Render 歐洲/部分非美國機房）。請將 Render 服務改建立於「Oregon (US West)」美國區域即可正常使用 Gemini 4。'
-            : isHighDemand
-              ? `Google Gemini 免費層全線壅塞（嘗試紀錄：${attemptTrace.join(', ')}）。建議在 Render 填入免費 Groq 備援金鑰 BACKUP_LLM_API_KEY，Google 塞車時會 1 秒自動切換。`
-              : `Gemini API 回傳錯誤 (${lastStatus}；${attemptTrace.join(', ')})：${lastErrBody.slice(0, 180)}`,
+            : hasBackup401
+              ? `Google Gemini 塞車且備援 Groq 金鑰驗證失敗（401；嘗試紀錄：${fullTrace}）。請確認 Render 的 BACKUP_LLM_API_KEY 是完整的「gsk_」開頭金鑰（沒有漏字或 ...）。`
+              : isHighDemand
+                ? `Google Gemini 免費層全線壅塞（嘗試紀錄：${fullTrace}）。${backupCfg.configured ? '備援模型亦暫時失敗，請見嘗試紀錄。' : '建議在 Render 填入免費 Groq 備援金鑰 BACKUP_LLM_API_KEY。'}`
+                : `Gemini API 回傳錯誤 (${lastStatus}；${fullTrace})：${lastErrBody.slice(0, 180)}`,
         };
       }
 

@@ -611,6 +611,484 @@ export const CURATED_BUNDLES: CuratedThemeBundle[] = [
   },
 
   // =========================================================================
+  // ZONE 2 — Travel: Train Delay & Rerouting
+  // =========================================================================
+  {
+    topicId: 'travel_transit',
+    zone: 'zone2',
+    listening: {
+      id: 'curated-z2-transit',
+      titleJa: '人身事故で電車が遅延！駅員に迂回ルートを聞く',
+      titleZh: '電車延誤突發狀況：向站務員詢問替代轉乘路線',
+      topicId: 'travel_transit',
+      zone: 'zone2',
+      sourceType: 'curated_builtin',
+      audioAttribution: '內建精選教材（語音為 AI/瀏覽器合成日文語音，非真人母語錄音）',
+      situationZh: '你準備搭 JR 去機場或重要約會，但路線突然因事故暫停行駛，你在剪票口向站務員詢問替代路線與振替輸送。',
+      situationJa: '駅の改札口で電車の遅延・運転見合わせに遭遇し、駅員に別のルートや振替輸送について確認する会話。',
+      difficulty: {
+        speechRate: 3,
+        lexicalComplexity: 3,
+        grammarComplexity: 3,
+        ellipsisLevel: 3,
+        infoDensity: 4,
+        sentenceLength: 3,
+        speakerCount: 2,
+        contextDependence: 3,
+      },
+      segments: [
+        {
+          id: 'z2-t-1',
+          speaker: '乗客',
+          textJa: 'すみません、今止まってる快速って、運転再開の見込みって出てますか？14時までに品川に着きたくて。',
+          furiganaJa: 'すみません、いまとまってるかいそくって、うんてんさいかいのみこみってでてますか？14じまでにしながわにつきたくて。',
+          translationZh: '不好意思，請問現在停駛的快速列車，有預計恢復行駛的時間嗎？我需要在 14 點前趕到品川。',
+          voiceHint: 'male_calm',
+        },
+        {
+          id: 'z2-t-2',
+          speaker: '駅員',
+          textJa: '今のところ再開は13時半ごろの予定なんですけど、少し延びる可能性もあるんですよ。お急ぎでしたら地下鉄の振替輸送を使われたほうが確実ですね。',
+          furiganaJa: 'いまのところさいかいは13じはんごろのよていなんですけど、すこしのびるかのうせいもあるんですよ。おいそぎでしたらちかてつのふりかえゆそうをつかわれたほうがかくじつですね。',
+          translationZh: '目前預計 13 點半左右恢復，但也有可能再延後。如果您趕時間的話，改搭地鐵的替代運輸會比較保險喔。',
+          voiceHint: 'female_calm',
+        },
+        {
+          id: 'z2-t-3',
+          speaker: '乗客',
+          textJa: 'あ、なるほど。ICカードで入っちゃったんですけど、振替輸送って追加料金かかりますか？',
+          furiganaJa: 'あ、なるほど。アイシーカードではいっちゃったんですけど、ふりかえゆそうってついかりょうきんかかりますか？',
+          translationZh: '啊，原來如此。我剛剛是用 IC 卡刷進來的，請問替代運輸會需要多付錢嗎？',
+          voiceHint: 'male_calm',
+        },
+        {
+          id: 'z2-t-4',
+          speaker: '駅員',
+          textJa: 'ICカードの場合は一度こちらで入場取り消ししますので、地下鉄の運賃はそのままご精算いただく形になります。東口出てすぐの階段降りたところですよ。',
+          furiganaJa: 'アイシーカードのばあいはいちどこちらでにゅうじょうとりけししますので、ちかてつのうんちんはそのままごせいさんいただくかたちになります。ひがしぐちでてすぐのかいだんおりたところですよ。',
+          translationZh: 'IC 卡的話我們會先在這邊幫您取消進站紀錄，地鐵車資則直接照常扣款。從東口出去馬上走下樓梯就到了喔。',
+          voiceHint: 'female_calm',
+        },
+      ],
+      questions: [
+        {
+          id: 'z2-t-q1',
+          type: 'reason',
+          questionJa: '駅員が地下鉄のルートを勧めた理由は何ですか。',
+          questionZh: '站務員建議改搭地鐵的原因是什麼？',
+          answerFormat: 'choice',
+          options: [
+            '終日運休が決まっているから',
+            '再開予定は13時半だが、さらに延びる可能性があるから',
+            '品川行きの電車はもともとこの駅に止まらないから',
+            'ICカードだとJRに乗れないから',
+          ],
+          correctIndex: 1,
+          expectedPointsZh: ['雖然預計 13:30 恢復，但可能還會延後（少し延びる可能性もある）'],
+          explanationZh: '站務員說明「再開は13時半ごろの予定なんですけど、少し延びる可能性もあるんですよ」。',
+        },
+        {
+          id: 'z2-t-q2',
+          type: 'condition',
+          questionJa: 'ICカードで入場していた場合、改札で何をしてもらえますか。',
+          questionZh: '已經用 IC 卡進站的情況下，站務員會幫你做什麼處理？',
+          answerFormat: 'short_answer',
+          expectedPointsZh: ['取消進站紀錄（入場取り消し）', '地鐵車資照常另外結算'],
+          explanationZh: '日本車站遇到誤點時，IC 卡與紙本票的「振替輸送」規則不同，常需請站員做「入場取り消し」。',
+        },
+      ],
+      retellingPromptJa: '駅員から聞いた再開見込み、おすすめルート、ICカードの扱いを自分の日本語で簡潔にまとめてみてください。',
+      retellingPromptZh: '請用自己的日文重述：預計恢復時間、建議改搭路線，以及 IC 卡要怎麼處理。',
+      keyExpressions: [
+        {
+          expressionJa: '運転再開の見込み',
+          readingHiragana: 'うんてんさいかいのみこみ',
+          meaningZh: '恢復行駛的預計時間／可能性',
+          exampleJa: '今のところ再開の見込みは立っていないそうです。',
+          exampleReading: 'いまのところさいかいのみこみはたっていないそうです。',
+          exampleZh: '聽說目前還無法預估何時恢復通車。',
+          contextNoteZh: '日本電車延誤廣播與站務員超高頻詞。',
+          register: 'polite',
+        },
+        {
+          expressionJa: '入場取り消し',
+          readingHiragana: 'にゅうじょうとりけし',
+          meaningZh: '取消進站紀錄（刷卡進站後未搭車）',
+          exampleJa: 'すみません、間違えて入っちゃったので入場取り消しお願いします。',
+          exampleReading: 'すみません、まちがえてはいっちゃったのでにゅうじょうとりけしおねがいします。',
+          exampleZh: '不好意思我刷錯進來了，麻煩幫我取消進站紀錄。',
+          contextNoteZh: '日本自由行超實用救命表達！',
+          register: 'polite',
+        },
+      ],
+      grammarNotes: [
+        {
+          patternJa: '～いただく形になります',
+          titleZh: '日本服務業委婉說明規定「會以……的方式辦理」',
+          explanationZh: '站務員與店員常用「～いただく形になります」柔化語氣，避免直接說「必須付錢」聽起來太生硬。',
+          exampleJa: '差額分だけお支払いいただく形になります。',
+          exampleReading: 'さがくぶんだけおしはらいいただくかたちになります。',
+          exampleZh: '這邊會請您補繳差額的部分。',
+        },
+      ],
+    },
+    instantPrompts: [
+      {
+        id: 'z2-t-ip1',
+        promptJa: 'どちらまで行かれるご予定ですか？お急ぎですか？',
+        promptFurigana: 'どちらまでいかれるごよていですか？おいそぎですか？',
+        intentZh: '回答目的地與大概幾點前要到。',
+        sampleNaturalRepliesJa: ['品川まで行きたいんですが、あと40分くらいで着きたくて。'],
+      },
+      {
+        id: 'z2-t-ip2',
+        promptJa: 'ICカードで入場されましたか？切符ですか？',
+        promptFurigana: 'アイシーカードでにゅうじょうされましたか？きっぷですか？',
+        intentZh: '說明是用 Suica / ICOCA 進站並請對方取消進站。',
+        sampleNaturalRepliesJa: ['スマホのSuicaで入っちゃったんですけど、取り消しお願いできますか？'],
+      },
+    ],
+    freeSpeakingPrompt: {
+      promptJa: '旅行中に電車や飛行機が遅れて困った経験、または焦った出来事について45秒〜1分ほど話してみてください。',
+      promptZh: '自由口說 45–60 秒：分享一次旅行中遇過交通延誤或搭錯車的經驗。',
+      targetSecondsMin: 45,
+      targetSecondsMax: 90,
+    },
+    speakingScenario: {
+      id: 'sc-z2-transit',
+      topicId: 'travel_transit',
+      zone: 'zone2',
+      titleJa: '電車遅延時の改札対応と別ルート相談',
+      titleZh: '電車停駛臨時改線與取消進站溝通',
+      aiRoleJa: '東京の主要駅の改札スタッフ（テキパキしているが親切）',
+      aiRoleZh: '東京主要車站剪票口站務員（俐落親切）',
+      userGoalZh: '詢問延誤狀況、確認是否趕得上行程、請站務員取消 IC 卡進站紀錄並問清楚替代路線怎麼走。',
+      userGoalJa: '遅延状況を確認し、ICカードの入場取り消しと代替ルートをスムーズに聞き出す。',
+      register: 'polite',
+      openingLineJa: 'はい、どうなさいましたか？ただいま中央線が運転見合わせ中なんですが。',
+      openingLineFurigana: 'はい、どうなさいましたか？ただいまちゅうおうせんがうんてんみあわせちゅうなんですが。',
+      openingLineZh: '您好，請問有什麼需要幫忙？目前中央線暫停行駛中喔。',
+      twistHintsZh: ['站務員會告知原本路線可能還要等 40 分鐘', '站務員會反問你是用哪種車票或交通卡進站的'],
+      guidedKeywordsJa: ['再開の見込み', '間に合いますか', '入場取り消し', '別のルート'],
+      targetTurns: 6,
+    },
+  },
+
+  // =========================================================================
+  // ZONE 2 — Travel: Shopping, Tax-Free & Size Exchange
+  // =========================================================================
+  {
+    topicId: 'travel_shopping',
+    zone: 'zone2',
+    listening: {
+      id: 'curated-z2-shopping',
+      titleJa: 'セレクトショップでサイズ確認・在庫取り寄せ・免税手続き',
+      titleZh: '選物店詢問尺寸庫存、色差比較與免稅規定確認',
+      topicId: 'travel_shopping',
+      zone: 'zone2',
+      sourceType: 'curated_builtin',
+      audioAttribution: '內建精選教材（語音為 AI/瀏覽器合成日文語音，非真人母語錄音）',
+      situationZh: '你在東京涉谷的服飾選物店試穿外套，尺寸稍微偏小，請店員查庫存並順便確認免稅與刷卡方式。',
+      situationJa: '渋谷のショップで試着後に別サイズの在庫確認や免税条件を店員とやり取りする自然な会話。',
+      difficulty: {
+        speechRate: 3,
+        lexicalComplexity: 3,
+        grammarComplexity: 3,
+        ellipsisLevel: 4,
+        infoDensity: 3,
+        sentenceLength: 3,
+        speakerCount: 2,
+        contextDependence: 3,
+      },
+      segments: [
+        {
+          id: 'z2-s-1',
+          speaker: '客',
+          textJa: 'すみません、このジャケットのM着てみたんですけど、肩のあたりが少しきつくて。Lサイズって奥に在庫あったりしますか？',
+          furiganaJa: 'すみません、このジャケットのエムきてみたんですけど、かたのあたりがすこしきつくて。エルサイズっておくにざいこあったりしますか？',
+          translationZh: '不好意思，我剛試穿了這件外套的 M 號，肩膀附近有點緊。請問倉庫裡面有 L 號的庫存嗎？',
+          voiceHint: 'male_calm',
+        },
+        {
+          id: 'z2-s-2',
+          speaker: '店員',
+          textJa: 'あ、少々お待ちくださいね、今見てきます！……お待たせしました。このカーキのLが今ちょうど切らしちゃってて、黒ならラスト1点残ってるんですけど、ご覧になりますか？',
+          furiganaJa: 'あ、しょうしょうおまちくださいね、いまみてきます！……おまたせしました。このカーキのエルがいまちょうどきらしちゃってて、くろならラスト1てんのこってるんですけど、ごらんになりますか？',
+          translationZh: '啊請稍等一下喔，我馬上幫您看！……久等了。卡其色 L 號現在剛好缺貨，黑色還剩最後一件，要看看嗎？',
+          voiceHint: 'female_bright',
+        },
+        {
+          id: 'z2-s-3',
+          speaker: '客',
+          textJa: 'あ、黒も良さそうですね、羽織ってみてもいいですか？あと免税って5,500円以上でしたっけ。',
+          furiganaJa: 'あ、くろもよさそうですね、はおってみてもいいですか？あとめんぜいって5,500えんいじょうでしたっけ。',
+          translationZh: '啊，黑色感覺也不錯耶，可以套一下看看嗎？對了，免稅是滿 5,500 日圓以上對吧？',
+          voiceHint: 'male_calm',
+        },
+        {
+          id: 'z2-s-4',
+          speaker: '店員',
+          textJa: 'もちろんです！免税は税抜き5,000円から対象になりますので、こちら1点だけで大丈夫ですよ。パスポートの原本だけレジでご提示くださいね。',
+          furiganaJa: 'もちろんです！めんぜいはぜいぬき5,000えんからたいしょうになりますので、こちら1てんだけでだいじょうぶですよ。パスポートのげんぽんだけレジでごていじくださいね。',
+          translationZh: '當然可以！免稅從未稅 5,000 日圓起就符合資格，單買這一件就可以了喔。結帳時出示護照正本就好。',
+          voiceHint: 'female_bright',
+        },
+      ],
+      questions: [
+        {
+          id: 'z2-s-q1',
+          type: 'detail',
+          questionJa: '客が最初に欲しかったカーキのLサイズはどうでしたか。',
+          questionZh: '客人原本想找的卡其色 L 號庫存狀況如何？',
+          answerFormat: 'choice',
+          options: [
+            '奥にまだ複数残っていた',
+            '今ちょうど在庫を切らしていて、黒のLだけラスト1点残っていた',
+            '明日入荷する予定だった',
+            'Mサイズしか作られていない商品だった',
+          ],
+          correctIndex: 1,
+          expectedPointsZh: ['卡其色 L 號剛好缺貨（切らしちゃってて），剩黑色最後一件'],
+          explanationZh: '「切らす」＝用完、缺貨，「切らしちゃってて」是店員口語極高頻表達。',
+        },
+        {
+          id: 'z2-s-q2',
+          type: 'condition',
+          questionJa: '免税手続きをするために、レジで何が必要ですか。',
+          questionZh: '辦理免稅結帳時，店員提醒需要出示什麼？',
+          answerFormat: 'short_answer',
+          expectedPointsZh: ['護照正本（パスポートの原本）'],
+          explanationZh: '店員特別強調「パスポートの原本だけレジでご提示くださいね」（翻拍照片不行）。',
+        },
+      ],
+      retellingPromptJa: 'お店での試着から在庫確認、免税の条件までの流れを30秒ほどで日本語で説明してみてください。',
+      retellingPromptZh: '請用日文簡短重述剛剛試穿、查庫存以及免稅條件的對話內容。',
+      keyExpressions: [
+        {
+          expressionJa: '切らしちゃってて',
+          readingHiragana: 'きらしちゃってて',
+          meaningZh: '（商品／庫存）剛好缺貨、賣完了',
+          exampleJa: 'すみません、そのサイズ今ちょうど切らしちゃってて。',
+          exampleReading: 'すみません、そのサイズいまちょうどきらしちゃってて。',
+          exampleZh: '不好意思，那個尺寸現在剛好缺貨中。',
+          contextNoteZh: '日本服飾店、藥妝店店員超高頻口語。',
+          register: 'polite',
+        },
+        {
+          expressionJa: '羽織ってみる',
+          readingHiragana: 'はおってみる',
+          meaningZh: '（外套、襯衫）套在外面試穿看看',
+          exampleJa: '鏡の前でちょっと羽織ってみてもいいですか？',
+          exampleReading: 'かがみのまえでちょっとはおってみてもいいですか？',
+          exampleZh: '請問可以在鏡子前稍微套一下看看嗎？',
+          contextNoteZh: '試穿外套時比「試着してもいいですか」更自然道地。',
+          register: 'polite',
+        },
+      ],
+      grammarNotes: [
+        {
+          patternJa: '～あったりしますか',
+          titleZh: '柔和探詢「請問會不會剛好有……？」',
+          explanationZh: '比直接問「在庫ありますか」語氣柔和有禮，是日本母語者向店員詢問庫存、座位、推薦時最自然的問法。',
+          exampleJa: 'これの色違いって、他にもあったりしますか？',
+          exampleReading: 'これのいろちがいって、ほかにもあったりしますか？',
+          exampleZh: '請問這款還有其他顏色嗎？',
+        },
+      ],
+    },
+    instantPrompts: [
+      {
+        id: 'z2-s-ip1',
+        promptJa: 'サイズ感いかがでしたか？きついところとかないですか？',
+        promptFurigana: 'サイズかんいかがでしたか？きついところとかないですか？',
+        intentZh: '自然描述穿起來的感覺（有點緊、袖子偏長、或剛剛好）。',
+        sampleNaturalRepliesJa: ['デザインは好きなんですけど、肩が少しきつくて、ワンサイズ上ってありますか？'],
+      },
+    ],
+    freeSpeakingPrompt: {
+      promptJa: '日本で買い物するときに楽しみなことや、お気に入りのブランド・お店について45秒〜1分ほど話してみてください。',
+      promptZh: '自由口說 45–60 秒：聊聊去日本旅遊時最喜歡逛什麼類型的店或買什麼東西。',
+      targetSecondsMin: 45,
+      targetSecondsMax: 90,
+    },
+    speakingScenario: {
+      id: 'sc-z2-shopping',
+      topicId: 'travel_shopping',
+      zone: 'zone2',
+      titleJa: 'アパレルショップでのサイズ相談・免税と交換確認',
+      titleZh: '服飾店尺寸庫存查詢與免稅結帳溝通',
+      aiRoleJa: '渋谷のセレクトショップ店員（気さくで親しみやすい丁寧語）',
+      aiRoleZh: '涉谷選物店店員（親切自然）',
+      userGoalZh: '詢問不同尺寸或顏色庫存、試穿後決定款式，並確認免稅規定與能否退換貨。',
+      userGoalJa: 'サイズや色の在庫を確認し、免税条件や返品ルールを聞きながら納得して購入する。',
+      register: 'polite',
+      openingLineJa: 'こんにちは！そちら今人気のジャケットなんですよ。よろしければ羽織ってみますか？',
+      openingLineFurigana: 'こんにちは！そちらいまにんきのジャケットなんですよ。よろしければはおってみますか？',
+      openingLineZh: '您好！那件是現在很受歡迎的外套喔，要試穿看看嗎？',
+      twistHintsZh: ['想要的顏色剛好沒尺寸，店員推薦別色或附近分店庫存', '結帳時店員確認免稅商品拆封限制'],
+      guidedKeywordsJa: ['在庫あったりしますか', '少しきつくて', '羽織ってみても', '免税'],
+      targetTurns: 6,
+    },
+  },
+
+  // =========================================================================
+  // ZONE 2 — Daily Life: Workplace & Natural Declining
+  // =========================================================================
+  {
+    topicId: 'daily_work',
+    zone: 'zone2',
+    listening: {
+      id: 'curated-z2-work',
+      titleJa: '職場の同僚と納期調整＆急な飲み会を角を立てずに断る',
+      titleZh: '職場同事協調進度，並自然婉拒臨時下班聚餐',
+      topicId: 'daily_work',
+      zone: 'zone2',
+      sourceType: 'curated_builtin',
+      audioAttribution: '內建精選教材（語音為 AI/瀏覽器合成日文語音，非真人母語錄音）',
+      situationZh: '週四傍晚在辦公室，同事確認明天的資料進度，並臨時約大家下班去喝一杯，但你今晚有別的安排想自然婉拒。',
+      situationJa: '職場で同僚とタスクの進捗をすり合わせつつ、急な飲み会の誘いを角を立てずに断るリアルなやり取り。',
+      difficulty: {
+        speechRate: 3,
+        lexicalComplexity: 3,
+        grammarComplexity: 3,
+        ellipsisLevel: 4,
+        infoDensity: 3,
+        sentenceLength: 3,
+        speakerCount: 2,
+        contextDependence: 4,
+      },
+      segments: [
+        {
+          id: 'z2-w-1',
+          speaker: '先輩',
+          textJa: 'お疲れさま！例のクライアント向け資料、今どんな感じ？明日の午前中までに目を通しときたいんだけど。',
+          furiganaJa: 'おつかれさま！れいのクライアントむけしりょう、いまどんなかんじ？あしたのごぜんちゅうまでにめをとおしときたいんだけど。',
+          translationZh: '辛苦了！上次說的那份客戶簡報現在進度如何？我明天中午前想先過目一下。',
+          voiceHint: 'male_casual',
+        },
+        {
+          id: 'z2-w-2',
+          speaker: '自分',
+          textJa: 'お疲れさまです！大枠はもうできてるんですけど、数字の最終確認だけ残ってて、今日の夕方までには共有できそうです。',
+          furiganaJa: 'おつかれさまです！おおわくはもうできてるんですけど、すうじのさいしゅうかくにんだけのこってて、きょうのゆうがたまでにはきょうゆうできそうです。',
+          translationZh: '辛苦了！大致架構已經完成了，只剩數字最後確認，今天傍晚前應該就能分享給您。',
+          voiceHint: 'female_calm',
+        },
+        {
+          id: 'z2-w-3',
+          speaker: '先輩',
+          textJa: 'おっ、早いね、助かる！あ、そういえば今日この後、チームのみんなで軽く飲みに行こうって話になってるんだけど、よかったらどう？',
+          furiganaJa: 'おっ、はやいね、たすかる！あ、そういえばきょうこのあと、チームのみんなでかるくのみにいこうってはなしになってるんだけど、よかったらどう？',
+          translationZh: '喔好快，幫大忙了！對了，剛說今天下班後團隊大家想輕鬆去喝一杯，方便的話要不要一起？',
+          voiceHint: 'male_casual',
+        },
+        {
+          id: 'z2-w-4',
+          speaker: '自分',
+          textJa: 'あー、せっかく誘っていただいたのにすみません！今日ちょっと外せない予定が入っちゃってて……。また来週ぜひ誘ってください！',
+          furiganaJa: 'あー、せっかくさそっていただいたのにすみません！きょうちょっとはずせないよていがはいっちゃってて……。またらいしゅうぜひさそってください！',
+          translationZh: '啊，真不好意思難得您約我！今天剛好排了走不開的行程……。下週請務必再約我！',
+          voiceHint: 'female_calm',
+        },
+      ],
+      questions: [
+        {
+          id: 'z2-w-q1',
+          type: 'detail',
+          questionJa: 'クライアント向け資料はいつごろ共有できそうですか。',
+          questionZh: '客戶簡報預計什麼時候能分享？',
+          answerFormat: 'choice',
+          options: [
+            '明日の夕方',
+            '今日の夕方まで',
+            '来週の月曜の朝',
+            'まだ全然手をつけられていない',
+          ],
+          correctIndex: 1,
+          expectedPointsZh: ['今天傍晚前（今日の夕方までには共有できそうです）'],
+          explanationZh: '對方回覆大架構已好，只剩數字確認，傍晚前即可分享。',
+        },
+        {
+          id: 'z2-w-q2',
+          type: 'intent',
+          questionJa: '飲み会を断るとき、相手に悪い印象を与えないためにどんな工夫をしていますか。',
+          questionZh: '婉拒聚餐時用了哪些自然句型避免氣氛尷尬？',
+          answerFormat: 'short_answer',
+          expectedPointsZh: ['先感謝邀約（せっかく誘っていただいたのにすみません）', '用「外せない予定」委婉交代並主動約下次'],
+          explanationZh: '日文職場婉拒公式：感謝邀約（せっかく）＋委婉不可抗力（外せない予定）＋下次再約（またぜひ）。',
+        },
+      ],
+      retellingPromptJa: '資料の進捗状況と、飲み会の誘いにどう返事したかを30秒ほどでまとめてみてください。',
+      retellingPromptZh: '請用日文簡短重述簡報進度，以及最後是如何婉拒聚餐邀約的。',
+      keyExpressions: [
+        {
+          expressionJa: '目を通しておく（目を通しとく）',
+          readingHiragana: 'めをとおしとく',
+          meaningZh: '事先過目／瀏覽確認一下',
+          exampleJa: '会議の前に資料だけざっと目を通しとくね。',
+          exampleReading: 'かいぎのまえにしりょうだけざっとめをとおしとくね。',
+          exampleZh: '開會前我先大略過目一下資料喔。',
+          contextNoteZh: '日本職場與日劇超高頻片語。',
+          register: 'casual',
+        },
+        {
+          expressionJa: '外せない予定',
+          readingHiragana: 'はずせないよてい',
+          meaningZh: '排不開／無法推掉的行程',
+          exampleJa: 'その日はちょっと外せない予定があって、別の日にしてもいい？',
+          exampleReading: 'そのひはちょっとはずせないよていがあって、べつのひにしてもいい？',
+          exampleZh: '那天剛好有走不開的行程，可以改別天嗎？',
+          contextNoteZh: '不需交代私人細節又能禮貌拒絕的萬用說法。',
+          register: 'polite',
+        },
+      ],
+      grammarNotes: [
+        {
+          patternJa: 'せっかく～のにすみません',
+          titleZh: '表達珍惜對方好意的自然婉拒',
+          explanationZh: '拒絕邀約或提議時加上「せっかく（難得）」，能明確傳達「我不是不想去，而是真的沒辦法」的誠意。',
+          exampleJa: 'せっかく調べてくれたのに、ごめんね。',
+          exampleReading: 'せっかくしらべてくれたのに、ごめんね。',
+          exampleZh: '真抱歉，難得你還特地幫我查。',
+        },
+      ],
+    },
+    instantPrompts: [
+      {
+        id: 'z2-w-ip1',
+        promptJa: '今日仕事終わったら、みんなでラーメン食べに行かない？',
+        promptFurigana: 'きょうしごとおわったら、みんなでラーメンたべにいかない？',
+        intentZh: '用不傷和氣的自然日文婉拒，並主動約下次。',
+        sampleNaturalRepliesJa: ['あー、せっかく誘ってくれたのにごめん！今日ちょっと外せない用事があって。また今度ぜひ！'],
+      },
+    ],
+    freeSpeakingPrompt: {
+      promptJa: '最近の仕事や勉強のペース、大変だったことや工夫していることについて45秒〜1分ほど話してみてください。',
+      promptZh: '自由口說 45–60 秒：聊聊最近工作或學習的節奏、比較忙的事情或減壓方式。',
+      targetSecondsMin: 45,
+      targetSecondsMax: 90,
+    },
+    speakingScenario: {
+      id: 'sc-z2-work',
+      topicId: 'daily_work',
+      zone: 'zone2',
+      titleJa: '職場での進捗相談と急な誘いの自然な断り方',
+      titleZh: '職場進度溝通與自然婉拒聚餐',
+      aiRoleJa: '気さくな日本の職場の先輩（普通体ベースで話しかけてくる）',
+      aiRoleZh: '親切的日本職場前輩（親切自然語氣）',
+      userGoalZh: '自然回報目前工作進度、協調交件時間，並在對方臨時邀約聚餐或週末活動時不失禮貌地婉拒並提出替代時間。',
+      userGoalJa: '進捗を報告しながら、急な誘いを角を立てずに断り、次の予定につなげる。',
+      register: 'polite',
+      openingLineJa: 'お疲れさまー！今週バタバタしてるけど、あの件って今どれくらい進んでる？',
+      openingLineFurigana: 'おつかれさまー！こんしゅうバタバタしてるけど、あのけんっていどれくらいすすんでる？',
+      openingLineZh: '辛苦啦！這週超忙的，上次那件事現在進度大概到哪裡了？',
+      twistHintsZh: ['前輩臨時提議今晚一起去居酒屋慶祝', '前輩會追問那你這週哪一天比較有空'],
+      guidedKeywordsJa: ['大枠はできてて', '目を通しとく', 'せっかくなんですが', '外せない予定'],
+      targetTurns: 6,
+    },
+  },
+
+  // =========================================================================
   // ZONE 3 — Fast Native (Challenge: Podcast / Impromptu Topic Shift)
   // =========================================================================
   {
@@ -983,8 +1461,24 @@ export function selectCuratedBundle(zone: Zone, preferredTopicId?: string, avoid
   const sameZone = CURATED_BUNDLES.filter((b) => b.zone === zone);
   const freshSameZone = sameZone.find((b) => !avoidTopicIds.includes(b.topicId));
   if (freshSameZone) return freshSameZone;
-  if (sameZone.length > 0) return sameZone[0];
+
+  // If all same-zone bundles were recently studied, pick the LEAST recently studied one
+  // (never stuck repeating the exact same most-recent bundle over and over!)
+  if (sameZone.length > 0) {
+    const ranked = [...sameZone].sort((a, b) => {
+      const idxA = avoidTopicIds.indexOf(a.topicId);
+      const idxB = avoidTopicIds.indexOf(b.topicId);
+      // Higher index in avoidTopicIds (recent-first list) = older = prefer!
+      return idxB - idxA;
+    });
+    return ranked[0];
+  }
 
   const freshAny = CURATED_BUNDLES.find((b) => !avoidTopicIds.includes(b.topicId));
-  return freshAny || CURATED_BUNDLES[1]; // defaults to Zone 2 Normal Native
+  if (freshAny) return freshAny;
+
+  const rankedAny = [...CURATED_BUNDLES].sort(
+    (a, b) => avoidTopicIds.indexOf(b.topicId) - avoidTopicIds.indexOf(a.topicId)
+  );
+  return rankedAny[0] || CURATED_BUNDLES[1];
 }

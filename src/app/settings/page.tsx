@@ -269,6 +269,16 @@ export default function SettingsPage() {
                   ? `${capabilities.llmProvider} (${capabilities.llmModel})`
                   : '未設定（使用內建精選教材）'}
               </div>
+              {capabilities.backupLlmConfigured && (
+                <div className="text-[11px] text-sage-700 dark:text-sage-300 mt-1">
+                  備援已啟用：{capabilities.backupLlmModel}
+                </div>
+              )}
+              {capabilities.backupLlmKeyFormatWarningZh && (
+                <div className="text-[11px] text-clay-500 mt-1">
+                  ⚠ {capabilities.backupLlmKeyFormatWarningZh}
+                </div>
+              )}
             </div>
             <div className="rounded-xl bg-washi-100 dark:bg-sumi-900/60 p-3">
               <div className="text-sumi-400">語音辨識 (STT)</div>
