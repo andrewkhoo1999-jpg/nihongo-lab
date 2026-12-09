@@ -122,8 +122,10 @@ async function fetchWithRetry(
 export async function generateStructuredJson<T>(
   req: LlmJsonRequest<T>
 ): Promise<LlmJsonResponse<T>> {
-  const cfg = getProviderConfig().llm;
-  if (!cfg.configured || cfg.provider === 'none') {
+  const fullCfg = getProviderConfig();
+  const cfg = fullCfg.llm;
+  const backupCfg = fullCfg.backupLlm;
+  if ((!cfg.configured || cfg.provider === 'none') && !backupCfg.configured) {
     return {
       ok: false,
       code: 'unconfigured',
@@ -143,6 +145,93 @@ export async function generateStructuredJson<T>(
   }
 
   const perAttemptTimeoutMs = req.timeoutMs ?? (req.fastMode ? 18_000 : 35_000);
+
+  async function tryOpenAiCompatibleBackup(): Promise<LlmJsonResponse<T> | null> {
+    if (!backupCfg.configured) return null;
+    const base = backupCfg.baseUrl.replace(/\/$/, '');
+    const candidates = orderCandidatesByHealth([backupCfg.model, ...backupCfg.fallbackModels]);
+    for (const modelName of candidates) {
+      try {
+        const res = await fetchWithTimeout(
+          `${base}/chat/completions`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${backupCfg.apiKey}`,
+            },
+            body: JSON.stringify({
+              model: modelName,
+              temperature: req.temperature ?? 0.5,
+              max_tokens: req.maxTokens ?? 1800,
+              response_format: { type: 'json_object' },
+              messages: [
+                {
+                  role: 'system',
+                  content: `${req.systemPrompt}\n\nIMPORTANT: Output ONLY a single valid JSON object.`,
+                },
+                { role: 'user', content: req.userPrompt },
+              ],
+            }),
+          },
+          req.fastMode ? 14_000 : 28_000
+        );
+
+        if (!res.ok) {
+          if (res.status === 429 || res.status >= 500 || res.status === 404) {
+            markModelCongested(modelName);
+          }
+          continue;
+        }
+
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+          usage?: { prompt_tokens?: number; completion_tokens?: number };
+        };
+        const raw = json.choices?.[0]?.message?.content || '';
+        const inTok =
+          json.usage?.prompt_tokens || Math.ceil((req.systemPrompt.length + req.userPrompt.length) / 3);
+        const outTok = json.usage?.completion_tokens || Math.ceil(raw.length / 3);
+        logApiUsage({
+          service: 'llm',
+          provider: 'backup_groq',
+          model: modelName,
+          inputUnits: inTok,
+          outputUnits: outTok,
+          cacheHit: false,
+        });
+
+        const parsed = tryParseJsonLoose(raw);
+        if (!parsed.ok) continue;
+        const validated = req.schema.safeParse(parsed.value);
+        if (!validated.success) continue;
+
+        return {
+          ok: true,
+          data: validated.data,
+          provider: 'backup_groq',
+          model: modelName,
+          inputTokens: inTok,
+          outputTokens: outTok,
+        };
+      } catch {
+        markModelCongested(modelName);
+        continue;
+      }
+    }
+    return null;
+  }
+
+  // If primary isn't configured at all, use backup directly
+  if (!cfg.configured || cfg.provider === 'none') {
+    const backupRes = await tryOpenAiCompatibleBackup();
+    if (backupRes) return backupRes;
+    return {
+      ok: false,
+      code: 'provider_error',
+      messageZh: '備援 LLM 服務暫時無法連線，請稍後重試。',
+    };
+  }
 
   try {
     let rawContent = '';
@@ -202,7 +291,22 @@ export async function generateStructuredJson<T>(
       }
 
       const rawCandidates = [cfg.model, ...cfg.fallbackModels];
-      const candidateModels = orderCandidatesByHealth(rawCandidates);
+      // If a fast cross-provider backup (Groq) is configured AND all Gemini models are currently
+      // cooling down from a Google 503 outage, skip waiting on Google and answer in <1s via backup!
+      const nowMs = Date.now();
+      const healthyGemini = rawCandidates.filter((m) => (modelCooldownUntil.get(m) || 0) <= nowMs);
+      if (backupCfg.configured && healthyGemini.length === 0) {
+        const fastBackup = await tryOpenAiCompatibleBackup();
+        if (fastBackup) return fastBackup;
+      }
+
+      // When cross-provider backup is available, try at most 2 Gemini models (bounded 11s in fastMode)
+      // before seamlessly failing over to Groq so the learner never waits 40+ seconds during a Google outage.
+      const orderedGemini = orderCandidatesByHealth(rawCandidates);
+      const candidateModels = backupCfg.configured ? orderedGemini.slice(0, 2) : orderedGemini;
+      const geminiTimeoutMs =
+        backupCfg.configured && req.fastMode ? Math.min(perAttemptTimeoutMs, 11_000) : perAttemptTimeoutMs;
+
       let succeededJson: GeminiApiResponse | null = null;
       let lastStatus = 0;
       let lastErrBody = '';
@@ -242,7 +346,7 @@ export async function generateStructuredJson<T>(
               headers: { 'Content-Type': 'application/json' },
               body: buildBody(useMinimalThinking),
             },
-            perAttemptTimeoutMs
+            geminiTimeoutMs
           );
 
           // If this model rejects thinkingLevel/thinkingBudget, immediately retry cleanly without it
@@ -257,7 +361,7 @@ export async function generateStructuredJson<T>(
                   headers: { 'Content-Type': 'application/json' },
                   body: buildBody(false),
                 },
-                perAttemptTimeoutMs
+                geminiTimeoutMs
               );
             } else {
               lastStatus = 400;
@@ -308,6 +412,12 @@ export async function generateStructuredJson<T>(
       }
 
       if (!succeededJson) {
+        // Seamless cross-provider failover (e.g. Groq Free Tier) when Google Gemini is down!
+        if (backupCfg.configured) {
+          const backupRes = await tryOpenAiCompatibleBackup();
+          if (backupRes) return backupRes;
+        }
+
         const isGeoBlocked = /location is not supported/i.test(lastErrBody);
         const isHighDemand =
           lastStatus === 503 ||
@@ -320,7 +430,7 @@ export async function generateStructuredJson<T>(
           messageZh: isGeoBlocked
             ? 'Gemini API 拒絕目前伺服器所在地區（常見於 Render 歐洲/部分非美國機房）。請將 Render 服務改建立於「Oregon (US West)」美國區域即可正常使用 Gemini 4。'
             : isHighDemand
-              ? `Google Gemini 伺服器目前忙碌或超時（嘗試紀錄：${attemptTrace.join(', ')}），請稍等 10 秒再按一次送出。`
+              ? `Google Gemini 免費層全線壅塞（嘗試紀錄：${attemptTrace.join(', ')}）。建議在 Render 填入免費 Groq 備援金鑰 BACKUP_LLM_API_KEY，Google 塞車時會 1 秒自動切換。`
               : `Gemini API 回傳錯誤 (${lastStatus}；${attemptTrace.join(', ')})：${lastErrBody.slice(0, 180)}`,
         };
       }

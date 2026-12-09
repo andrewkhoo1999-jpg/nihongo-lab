@@ -19,6 +19,14 @@ export interface ProviderRuntimeConfig {
     baseUrl: string;
     configured: boolean;
   };
+  backupLlm: {
+    provider: 'openai_compatible' | 'none';
+    apiKey: string;
+    model: string;
+    fallbackModels: string[];
+    baseUrl: string;
+    configured: boolean;
+  };
   stt: {
     provider: SttProviderType;
     apiKey: string;
@@ -81,6 +89,21 @@ export function getProviderConfig(): ProviderRuntimeConfig {
   const llmBaseUrl = (process.env.LLM_BASE_URL || '').trim();
   const llmConfigured = llmProvider !== 'none' && llmApiKey.length > 0;
 
+  // Optional zero-cost cross-provider backup (defaults to Groq Free Tier: qwen/qwen3.8-27b)
+  // Triggered automatically whenever primary provider (e.g. Google Gemini) has a 503/timeout outage.
+  const backupApiKey = (process.env.BACKUP_LLM_API_KEY || process.env.GROQ_API_KEY || '').trim();
+  const backupBaseUrl = (
+    process.env.BACKUP_LLM_BASE_URL || 'https://api.groq.com/openai/v1'
+  ).trim();
+  const backupModel = (process.env.BACKUP_LLM_MODEL || 'qwen/qwen3.8-27b').trim();
+  const backupFallbacks = (
+    process.env.BACKUP_LLM_FALLBACK_MODELS || 'openai/gpt-oss-20b,openai/gpt-oss-120b'
+  )
+    .split(',')
+    .map((m) => m.trim())
+    .filter((m) => m && m !== backupModel);
+  const backupConfigured = backupApiKey.length > 0;
+
   // Default STT to 'none' so the client uses instant, real-time live speech recognition
   // (word-by-word preview, zero upload latency). Server STT (openai / gemini) is opt-in via STT_PROVIDER.
   const inferredSttProvider = process.env.STT_PROVIDER || 'none';
@@ -121,6 +144,14 @@ export function getProviderConfig(): ProviderRuntimeConfig {
       fallbackModels,
       baseUrl: llmBaseUrl,
       configured: llmConfigured,
+    },
+    backupLlm: {
+      provider: backupConfigured ? 'openai_compatible' : 'none',
+      apiKey: backupApiKey,
+      model: backupModel,
+      fallbackModels: backupFallbacks,
+      baseUrl: backupBaseUrl,
+      configured: backupConfigured,
     },
     stt: {
       provider: sttConfigured ? sttProvider : 'none',
