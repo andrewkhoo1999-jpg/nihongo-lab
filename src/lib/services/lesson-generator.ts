@@ -35,13 +35,20 @@ import { getProviderConfig } from '@/lib/ai/config';
 
 const AiLessonPayloadSchema = z.object({
   listening: ListeningMaterialSchema,
-  instantPrompts: z.array(InstantPromptSchema).min(2).max(4),
-  freeSpeakingPrompt: z.object({
-    promptJa: z.string(),
-    promptZh: z.string(),
-    targetSecondsMin: z.number(),
-    targetSecondsMax: z.number(),
-  }),
+  instantPrompts: z.array(InstantPromptSchema).default([]),
+  freeSpeakingPrompt: z
+    .object({
+      promptJa: z.string().default('今日のテーマについて30秒〜1分ほど自由に話してみてください。'),
+      promptZh: z.string().default('請針對今天的主題用日文自由口說 30–60 秒。'),
+      targetSecondsMin: z.coerce.number().catch(30),
+      targetSecondsMax: z.coerce.number().catch(90),
+    })
+    .default({
+      promptJa: '今日のテーマについて30秒〜1分ほど自由に話してみてください。',
+      promptZh: '請針對今天的主題用日文自由口說 30–60 秒。',
+      targetSecondsMin: 30,
+      targetSecondsMax: 90,
+    }),
   speakingScenario: SpeakingScenarioSchema,
 });
 

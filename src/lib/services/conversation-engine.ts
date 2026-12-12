@@ -10,14 +10,28 @@ import { ZONE_METADATA } from '@/lib/types';
 import { generateStructuredJson } from '@/lib/ai/providers/llm';
 import { buildLearnerContextSummary } from './learner-context';
 
-const AiTurnResponseSchema = z.object({
-  replyJa: z.string().min(1),
-  furiganaJa: z.string().default(''),
-  translationZh: z.string().default(''),
-  immediateNoteZh: z.string().optional(),
-  guidedHintKeywordsJa: z.array(z.string()).default([]),
-  shouldWrapUp: z.boolean().default(false),
-});
+const AiTurnResponseSchema = z.preprocess(
+  (input) => {
+    if (input && typeof input === 'object' && !Array.isArray(input)) {
+      const obj = input as Record<string, unknown>;
+      if (!obj.replyJa) {
+        const alt = obj.reply || obj.responseJa || obj.textJa || obj.messageJa || obj.response;
+        if (typeof alt === 'string' && alt.trim()) {
+          return { ...obj, replyJa: alt.trim() };
+        }
+      }
+    }
+    return input;
+  },
+  z.object({
+    replyJa: z.string().min(1),
+    furiganaJa: z.string().default(''),
+    translationZh: z.string().default(''),
+    immediateNoteZh: z.string().optional(),
+    guidedHintKeywordsJa: z.array(z.string()).default([]),
+    shouldWrapUp: z.boolean().default(false),
+  })
+);
 
 export type ConversationTurnResult =
   | {

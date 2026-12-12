@@ -155,7 +155,14 @@ export async function generateStructuredJson<T>(
     const candidates = orderCandidatesByHealth([backupCfg.model, ...backupCfg.fallbackModels]);
     for (const modelName of candidates) {
       try {
-        const makeRequest = (withJsonFormat: boolean) =>
+        const isQwen = /qwen/i.test(modelName);
+        const isGptOss = /gpt-oss/i.test(modelName);
+        // Reasoning models on Groq need reasoning_effort tuned + generous max_tokens so thinking never truncates JSON!
+        const safeMaxTokens = isGptOss
+          ? Math.max(req.maxTokens ?? 1800, req.fastMode ? 1800 : 4096)
+          : Math.max(req.maxTokens ?? 1800, req.fastMode ? 900 : 3200);
+
+        const makeRequest = (opts: { withJsonFormat: boolean; withReasoningEffort: boolean }) =>
           fetchWithTimeout(
             `${base}/chat/completions`,
             {
@@ -167,12 +174,14 @@ export async function generateStructuredJson<T>(
               body: JSON.stringify({
                 model: modelName,
                 temperature: req.temperature ?? 0.5,
-                max_tokens: req.maxTokens ?? 1800,
-                ...(withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+                max_tokens: safeMaxTokens,
+                ...(opts.withJsonFormat ? { response_format: { type: 'json_object' } } : {}),
+                ...(opts.withReasoningEffort && isQwen ? { reasoning_effort: 'none' } : {}),
+                ...(opts.withReasoningEffort && isGptOss ? { reasoning_effort: 'low' } : {}),
                 messages: [
                   {
                     role: 'system',
-                    content: `${req.systemPrompt}\n\nIMPORTANT: Output ONLY a single valid JSON object (no markdown, no explanation).`,
+                    content: `${req.systemPrompt}\n\nIMPORTANT: Output ONLY a single valid JSON object (no markdown, no explanation, no <think> tags).`,
                   },
                   { role: 'user', content: req.userPrompt },
                 ],
@@ -181,11 +190,14 @@ export async function generateStructuredJson<T>(
             req.fastMode ? 14_000 : 28_000
           );
 
-        let res = await makeRequest(true);
+        let res = await makeRequest({ withJsonFormat: true, withReasoningEffort: true });
         if (res.status === 400) {
           const err400 = await res.text().catch(() => '');
-          if (/json|response_format/i.test(err400)) {
-            res = await makeRequest(false);
+          if (/reasoning_effort|json|response_format/i.test(err400)) {
+            res = await makeRequest({
+              withJsonFormat: !/json|response_format/i.test(err400),
+              withReasoningEffort: !/reasoning_effort/i.test(err400),
+            });
           } else {
             backupTrace.push(`backup:${modelName}:400`);
             continue;
@@ -195,7 +207,6 @@ export async function generateStructuredJson<T>(
         if (!res.ok) {
           backupTrace.push(`backup:${modelName}:${res.status}`);
           if (res.status === 401 || res.status === 403) {
-            // Invalid API key: stop trying remaining backup models
             break;
           }
           if (res.status === 429 || res.status >= 500 || res.status === 404) {
@@ -228,7 +239,8 @@ export async function generateStructuredJson<T>(
         }
         const validated = req.schema.safeParse(parsed.value);
         if (!validated.success) {
-          backupTrace.push(`backup:${modelName}:schema`);
+          const firstPath = validated.error.issues[0]?.path?.join('.') || 'root';
+          backupTrace.push(`backup:${modelName}:schema(${firstPath})`);
           continue;
         }
 

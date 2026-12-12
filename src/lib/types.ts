@@ -62,16 +62,27 @@ export const ZONE_METADATA: Record<
   },
 };
 
-export const DifficultyVectorSchema = z.object({
-  speechRate: z.number().min(1).max(5),
-  lexicalComplexity: z.number().min(1).max(5),
-  grammarComplexity: z.number().min(1).max(5),
-  ellipsisLevel: z.number().min(1).max(5),
-  infoDensity: z.number().min(1).max(5),
-  sentenceLength: z.number().min(1).max(5),
-  speakerCount: z.number().int().min(1).max(6),
-  contextDependence: z.number().min(1).max(5),
-});
+export const DifficultyVectorSchema = z
+  .object({
+    speechRate: z.coerce.number().min(1).max(5).catch(3),
+    lexicalComplexity: z.coerce.number().min(1).max(5).catch(3),
+    grammarComplexity: z.coerce.number().min(1).max(5).catch(3),
+    ellipsisLevel: z.coerce.number().min(1).max(5).catch(3),
+    infoDensity: z.coerce.number().min(1).max(5).catch(3),
+    sentenceLength: z.coerce.number().min(1).max(5).catch(3),
+    speakerCount: z.coerce.number().int().min(1).max(6).catch(2),
+    contextDependence: z.coerce.number().min(1).max(5).catch(3),
+  })
+  .default({
+    speechRate: 3,
+    lexicalComplexity: 3,
+    grammarComplexity: 3,
+    ellipsisLevel: 3,
+    infoDensity: 3,
+    sentenceLength: 3,
+    speakerCount: 2,
+    contextDependence: 3,
+  });
 export type DifficultyVector = z.infer<typeof DifficultyVectorSchema>;
 
 // ============================================================================
@@ -141,71 +152,134 @@ export type LearnerProfile = z.infer<typeof LearnerProfileSchema>;
 // Listening Material & 10-Step Blind Listening Structure
 // ============================================================================
 
+const FlexibleVoiceHintSchema = z
+  .string()
+  .optional()
+  .transform((val): 'female_calm' | 'male_calm' | 'female_bright' | 'male_casual' | undefined => {
+    if (!val) return undefined;
+    const v = val.toLowerCase();
+    if (v === 'female_calm' || v === 'male_calm' || v === 'female_bright' || v === 'male_casual') {
+      return v;
+    }
+    if (v.includes('male') && !v.includes('female')) {
+      return v.includes('casual') || v.includes('bright') ? 'male_casual' : 'male_calm';
+    }
+    if (v.includes('bright') || v.includes('casual')) return 'female_bright';
+    return 'female_calm';
+  });
+
+const FlexibleRegisterSchema = z
+  .string()
+  .default('polite')
+  .transform((val): 'casual' | 'polite' | 'keigo' | 'neutral' => {
+    const v = val.toLowerCase();
+    if (v === 'casual' || v === 'polite' || v === 'keigo' || v === 'neutral') return v;
+    if (v.includes('casual') || v.includes('plain') || v.includes('informal') || v.includes('普通')) return 'casual';
+    if (v.includes('keigo') || v.includes('formal') || v.includes('honorific') || v.includes('敬')) return 'keigo';
+    if (v.includes('neutral')) return 'neutral';
+    return 'polite';
+  });
+
+const FlexibleSpeakingRegisterSchema = z
+  .string()
+  .default('polite')
+  .transform((val): 'casual' | 'polite' | 'keigo' => {
+    const v = val.toLowerCase();
+    if (v === 'casual' || v === 'polite' || v === 'keigo') return v;
+    if (v.includes('casual') || v.includes('plain') || v.includes('informal') || v.includes('普通')) return 'casual';
+    if (v.includes('keigo') || v.includes('formal') || v.includes('honorific') || v.includes('敬')) return 'keigo';
+    return 'polite';
+  });
+
 export const TranscriptSegmentSchema = z.object({
-  id: z.string(),
-  speaker: z.string(),
-  textJa: z.string(),
-  furiganaJa: z.string(),
-  translationZh: z.string(),
+  id: z.string().default('seg'),
+  speaker: z.string().default('話者'),
+  textJa: z.string().min(1),
+  furiganaJa: z.string().default(''),
+  translationZh: z.string().default(''),
   notesZh: z.string().optional(),
-  startSec: z.number().optional(),
-  endSec: z.number().optional(),
-  voiceHint: z.enum(['female_calm', 'male_calm', 'female_bright', 'male_casual']).optional(),
+  startSec: z.coerce.number().optional(),
+  endSec: z.coerce.number().optional(),
+  voiceHint: FlexibleVoiceHintSchema,
 });
 export type TranscriptSegment = z.infer<typeof TranscriptSegmentSchema>;
 
 export const ListeningQuestionSchema = z.object({
-  id: z.string(),
-  type: z.enum(['gist', 'detail', 'reason', 'condition', 'intent']),
-  questionJa: z.string(),
-  questionZh: z.string(),
-  answerFormat: z.enum(['choice', 'short_answer']),
+  id: z.string().default('q'),
+  type: z
+    .string()
+    .default('detail')
+    .transform((val): 'gist' | 'detail' | 'reason' | 'condition' | 'intent' => {
+      const v = val.toLowerCase();
+      if (v === 'gist' || v === 'detail' || v === 'reason' || v === 'condition' || v === 'intent') return v;
+      if (v.includes('main') || v.includes('summary') || v.includes('gist')) return 'gist';
+      if (v.includes('why') || v.includes('cause') || v.includes('reason')) return 'reason';
+      if (v.includes('cond') || v.includes('if')) return 'condition';
+      if (v.includes('intent') || v.includes('nuance') || v.includes('infer')) return 'intent';
+      return 'detail';
+    }),
+  questionJa: z.string().min(1),
+  questionZh: z.string().default(''),
+  answerFormat: z
+    .string()
+    .default('short_answer')
+    .transform((val): 'choice' | 'short_answer' => {
+      const v = val.toLowerCase();
+      if (v === 'choice' || v.includes('choice') || v.includes('mcq')) return 'choice';
+      return 'short_answer';
+    }),
   options: z.array(z.string()).optional(),
-  correctIndex: z.number().int().optional(),
-  expectedPointsZh: z.array(z.string()),
-  explanationZh: z.string(),
+  correctIndex: z.coerce.number().int().optional(),
+  expectedPointsZh: z
+    .union([z.array(z.string()), z.string().transform((s) => (s ? [s] : []))])
+    .default([]),
+  explanationZh: z.string().default(''),
 });
 export type ListeningQuestion = z.infer<typeof ListeningQuestionSchema>;
 
 export const ExpressionSeedSchema = z.object({
-  expressionJa: z.string(),
-  readingHiragana: z.string(),
-  meaningZh: z.string(),
-  exampleJa: z.string(),
-  exampleReading: z.string(),
-  exampleZh: z.string(),
-  contextNoteZh: z.string(),
-  register: z.enum(['casual', 'polite', 'keigo', 'neutral']),
+  expressionJa: z.string().min(1),
+  readingHiragana: z.string().default(''),
+  meaningZh: z.string().default(''),
+  exampleJa: z.string().default(''),
+  exampleReading: z.string().default(''),
+  exampleZh: z.string().default(''),
+  contextNoteZh: z.string().default(''),
+  register: FlexibleRegisterSchema,
   grammarTag: z.string().optional(),
 });
 export type ExpressionSeed = z.infer<typeof ExpressionSeedSchema>;
 
 export const ListeningMaterialSchema = z.object({
-  id: z.string(),
-  titleJa: z.string(),
-  titleZh: z.string(),
-  topicId: z.string(),
-  zone: ZoneSchema,
-  sourceType: z.enum(['ai_generated', 'curated_builtin', 'real_native_media']),
-  audioAttribution: z.string(),
-  situationZh: z.string(),
-  situationJa: z.string(),
+  id: z.string().default('ai-listening'),
+  titleJa: z.string().min(1),
+  titleZh: z.string().default(''),
+  topicId: z.string().default('general'),
+  zone: ZoneSchema.catch('zone2'),
+  sourceType: z.enum(['ai_generated', 'curated_builtin', 'real_native_media']).catch('ai_generated'),
+  audioAttribution: z
+    .string()
+    .default('AI 生成練習教材（語音為 AI/瀏覽器合成語音，非真人母語錄音）'),
+  situationZh: z.string().default(''),
+  situationJa: z.string().default(''),
   difficulty: DifficultyVectorSchema,
   segments: z.array(TranscriptSegmentSchema).min(2),
-  questions: z.array(ListeningQuestionSchema).min(2),
-  retellingPromptJa: z.string(),
-  retellingPromptZh: z.string(),
-  keyExpressions: z.array(ExpressionSeedSchema),
-  grammarNotes: z.array(
-    z.object({
-      patternJa: z.string(),
-      titleZh: z.string(),
-      explanationZh: z.string(),
-      exampleJa: z.string(),
-      exampleReading: z.string(),
-      exampleZh: z.string(),
-    })
-  ),
+  questions: z.array(ListeningQuestionSchema).min(1),
+  retellingPromptJa: z.string().default('聞いた内容を自分の日本語で短くまとめてみてください。'),
+  retellingPromptZh: z.string().default('請用自己的日文重述剛聽到的重點。'),
+  keyExpressions: z.array(ExpressionSeedSchema).default([]),
+  grammarNotes: z
+    .array(
+      z.object({
+        patternJa: z.string().default(''),
+        titleZh: z.string().default(''),
+        explanationZh: z.string().default(''),
+        exampleJa: z.string().default(''),
+        exampleReading: z.string().default(''),
+        exampleZh: z.string().default(''),
+      })
+    )
+    .default([]),
 });
 export type ListeningMaterial = z.infer<typeof ListeningMaterialSchema>;
 
@@ -214,31 +288,37 @@ export type ListeningMaterial = z.infer<typeof ListeningMaterialSchema>;
 // ============================================================================
 
 export const SpeakingScenarioSchema = z.object({
-  id: z.string(),
-  topicId: z.string(),
-  zone: ZoneSchema,
-  titleJa: z.string(),
-  titleZh: z.string(),
-  aiRoleJa: z.string(),
-  aiRoleZh: z.string(),
-  userGoalZh: z.string(),
-  userGoalJa: z.string(),
-  register: z.enum(['casual', 'polite', 'keigo']),
-  openingLineJa: z.string(),
-  openingLineFurigana: z.string(),
-  openingLineZh: z.string(),
-  twistHintsZh: z.array(z.string()),
-  guidedKeywordsJa: z.array(z.string()),
-  targetTurns: z.number().int().min(4).max(10),
+  id: z.string().default('ai-scenario'),
+  topicId: z.string().default('general'),
+  zone: ZoneSchema.catch('zone2'),
+  titleJa: z.string().min(1),
+  titleZh: z.string().default(''),
+  aiRoleJa: z.string().default('日本の会話相手'),
+  aiRoleZh: z.string().default('日本對話對象'),
+  userGoalZh: z.string().default('用自然日文完成本情境溝通。'),
+  userGoalJa: z.string().default('自然な日本語でコミュニケーションを完了する。'),
+  register: FlexibleSpeakingRegisterSchema,
+  openingLineJa: z.string().min(1),
+  openingLineFurigana: z.string().default(''),
+  openingLineZh: z.string().default(''),
+  twistHintsZh: z.array(z.string()).default([]),
+  guidedKeywordsJa: z.array(z.string()).default([]),
+  targetTurns: z.coerce
+    .number()
+    .int()
+    .catch(6)
+    .transform((n) => Math.min(10, Math.max(4, n))),
 });
 export type SpeakingScenario = z.infer<typeof SpeakingScenarioSchema>;
 
 export const InstantPromptSchema = z.object({
-  id: z.string(),
-  promptJa: z.string(),
-  promptFurigana: z.string(),
-  intentZh: z.string(),
-  sampleNaturalRepliesJa: z.array(z.string()),
+  id: z.string().default('ip'),
+  promptJa: z.string().min(1),
+  promptFurigana: z.string().default(''),
+  intentZh: z.string().default(''),
+  sampleNaturalRepliesJa: z
+    .union([z.array(z.string()), z.string().transform((s) => (s ? [s] : []))])
+    .default([]),
 });
 export type InstantPrompt = z.infer<typeof InstantPromptSchema>;
 
