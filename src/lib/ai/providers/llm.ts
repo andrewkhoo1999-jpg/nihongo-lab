@@ -159,8 +159,8 @@ export async function generateStructuredJson<T>(
         const isGptOss = /gpt-oss/i.test(modelName);
         // Reasoning models on Groq need reasoning_effort tuned + generous max_tokens so thinking never truncates JSON!
         const safeMaxTokens = isGptOss
-          ? Math.max(req.maxTokens ?? 1800, req.fastMode ? 1800 : 4096)
-          : Math.max(req.maxTokens ?? 1800, req.fastMode ? 900 : 3200);
+          ? Math.max(req.maxTokens ?? 1800, req.fastMode ? 1800 : 5400)
+          : Math.max(req.maxTokens ?? 1800, req.fastMode ? 900 : 4800);
 
         const makeRequest = (opts: { withJsonFormat: boolean; withReasoningEffort: boolean }) =>
           fetchWithTimeout(

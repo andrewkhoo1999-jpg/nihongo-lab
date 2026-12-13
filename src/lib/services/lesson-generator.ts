@@ -13,9 +13,9 @@ import {
   countDueVocab,
   findCachedDailyLesson,
   getOrCreateProfile,
+  listAllLessonHistory,
   listGrammarWeaknesses,
   listListeningAttempts,
-  listRecentLessons,
   listSpeakingSessions,
   listVocabItems,
   saveDailyLesson,
@@ -28,7 +28,7 @@ import {
   getTargetConversationTurns,
 } from '@/lib/engine/adaptive';
 import { CURRICULUM_TOPICS, findTopicById } from '@/lib/curriculum/topics';
-import { selectCuratedBundle } from '@/lib/curriculum/seed-lessons';
+import { selectFreshCuratedBundle } from '@/lib/curriculum/seed-lessons';
 import { buildLearnerContextSummary } from './learner-context';
 import { generateStructuredJson } from '@/lib/ai/providers/llm';
 import { getProviderConfig } from '@/lib/ai/config';
@@ -52,11 +52,20 @@ const AiLessonPayloadSchema = z.object({
   speakingScenario: SpeakingScenarioSchema,
 });
 
+export class DuplicateLessonBlockedError extends Error {
+  public readonly duplicateBlocked = true;
+  constructor(messageZh: string) {
+    super(messageZh);
+    this.name = 'DuplicateLessonBlockedError';
+  }
+}
+
 export async function generateOrLoadDailyLesson(params: {
   durationMinutes?: DailyDuration;
   zone?: Zone;
   topicId?: string;
   forceNew?: boolean;
+  allowRepeatFallback?: boolean;
 }): Promise<{ lesson: DailyLessonRecord; fromCache: boolean; aiNoteZh: string }> {
   const profile = getOrCreateProfile();
   const duration = params.durationMinutes ?? profile.dailyMinutes;
@@ -74,12 +83,14 @@ export async function generateOrLoadDailyLesson(params: {
     }
   }
 
-  // Gather adaptive signals from real DB history
+  // Gather adaptive signals from ALL real DB history (never just last 7!)
   const recentListening = listListeningAttempts(6);
   const recentSpeaking = listSpeakingSessions(6);
   const dueReviewCount = countDueVocab();
-  const recentLessons = listRecentLessons(7);
-  const avoidTopics = recentLessons.map((l) => l.themeId);
+  const history = listAllLessonHistory();
+  const avoidTopics = history.studiedTopicIds;
+  const avoidListeningIds = history.studiedListeningIds;
+  const studiedTopicSet = new Set(avoidTopics);
 
   const recentBlindListeningAvg =
     recentListening.length > 0
@@ -121,17 +132,37 @@ export async function generateOrLoadDailyLesson(params: {
     .filter((v) => !v.isActiveVocab)
     .slice(0, 4);
 
-  // Pick topic avoiding recent repeats
+  // Pick a strictly UNSTUDIED topic first across ALL 35 topics before ever revisiting an old one!
+  const pickOldestTopic = () => {
+    const candidates = CURRICULUM_TOPICS.filter((t) => t.supportedZones.includes(zone));
+    const pool = candidates.length > 0 ? candidates : CURRICULUM_TOPICS;
+    return (
+      [...pool].sort(
+        (a, b) => avoidTopics.indexOf(b.id) - avoidTopics.indexOf(a.id)
+      )[0] || CURRICULUM_TOPICS[2]
+    );
+  };
+
   const chosenTopic = params.topicId
     ? findTopicById(params.topicId)
     : CURRICULUM_TOPICS.find(
         (t) =>
           t.supportedZones.includes(zone) &&
-          !avoidTopics.includes(t.id) &&
+          !studiedTopicSet.has(t.id) &&
           profile.preferredTopics.includes(t.id)
       ) ||
-      CURRICULUM_TOPICS.find((t) => t.supportedZones.includes(zone) && !avoidTopics.includes(t.id)) ||
-      CURRICULUM_TOPICS[2];
+      CURRICULUM_TOPICS.find((t) => t.supportedZones.includes(zone) && !studiedTopicSet.has(t.id)) ||
+      CURRICULUM_TOPICS.find((t) => !studiedTopicSet.has(t.id)) ||
+      pickOldestTopic();
+
+  const previousTitlesForTopic = history.lessons
+    .filter((l) => l.themeId === chosenTopic.id && l.listeningTitleJa)
+    .map((l) => l.listeningTitleJa)
+    .slice(0, 8);
+  const recentAllTitles = history.lessons
+    .map((l) => l.listeningTitleJa)
+    .filter(Boolean)
+    .slice(0, 12);
 
   const fullCfg = getProviderConfig();
   const hasAnyLlm = fullCfg.llm.configured || fullCfg.backupLlm.configured;
@@ -150,12 +181,18 @@ export async function generateOrLoadDailyLesson(params: {
     ].join('\n');
 
     const userPrompt = JSON.stringify({
-      task: 'Generate a cohesive daily Japanese immersion lesson',
+      task: 'Generate a cohesive, 100% BRAND-NEW daily Japanese immersion lesson',
       topic: chosenTopic,
       zone: ZONE_METADATA[zone],
       durationMinutes: duration,
       targetConversationTurns: targetTurns,
       learnerContextSummary: learnerSummary,
+      strictOriginalityRule:
+        'Create a completely fresh situation, characters, dialogue, and speaking scenario. NEVER reuse or closely imitate any previously studied lesson titles listed below.',
+      previouslyStudiedTitlesToAvoid:
+        previousTitlesForTopic.length > 0 ? previousTitlesForTopic : recentAllTitles,
+      sizeBudgetGuideline:
+        'Keep JSON compact and complete: 5-6 natural dialogue segments, 2-3 comprehension questions, 4 key expressions, 2 grammar notes, 3 instant prompts.',
       requiredJsonShape: {
         listening: {
           id: 'string',
@@ -267,8 +304,8 @@ export async function generateOrLoadDailyLesson(params: {
       systemPrompt,
       userPrompt,
       schema: AiLessonPayloadSchema,
-      temperature: 0.65,
-      maxTokens: 2600,
+      temperature: 0.7,
+      maxTokens: 4800,
     });
 
     if (aiRes.ok) {
@@ -306,11 +343,24 @@ export async function generateOrLoadDailyLesson(params: {
   }
 
   if (!content) {
-    const bundle = selectCuratedBundle(zone, params.topicId, avoidTopics);
+    const { bundle, isRepeat } = selectFreshCuratedBundle(
+      zone,
+      params.topicId,
+      avoidTopics,
+      avoidListeningIds
+    );
+    // When LLM IS configured and ALL built-in lessons have ALREADY been studied,
+    // NEVER silently reopen a previously studied lesson — tell the user cleanly so they can retry in 10s!
+    if (isRepeat && hasAnyLlm && !params.allowRepeatFallback) {
+      throw new DuplicateLessonBlockedError(
+        `${aiNoteZh.replace(/ 已自動改用內建精選教材。$/, '')} 由於內建精選教材您都已經上過了，系統已主動擋下舊課程避免重複；請稍等 10 秒再點一次「開啟全新主題課程」重新生成全新內容！`
+      );
+    }
+
     const bundleTopic = findTopicById(bundle.topicId);
     const topicFallbackNote =
       params.topicId && bundle.topicId !== params.topicId
-        ? `（您選擇的主題「${chosenTopic.titleZh}」因 AI 暫時壅塞無法即時生成，已先為您輪換內建精選主題「${bundleTopic.titleZh}」避免重複。）`
+        ? `（您選擇的主題「${chosenTopic.titleZh}」因 AI 暫時壅塞無法即時生成，已先為您切換至尚未上過的內建精選主題「${bundleTopic.titleZh}」。）`
         : '';
     content = {
       themeId: bundle.topicId,

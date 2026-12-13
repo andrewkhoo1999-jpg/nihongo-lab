@@ -1,0 +1,8 @@
+node_modules
+.next
+data
+ios
+build
+.env
+.env.local
+.git

@@ -325,6 +325,80 @@ export function listRecentLessons(limit = 14): DailyLessonRecord[] {
   return rows.map(rowToLesson);
 }
 
+export interface StudiedLessonHistoryEntry {
+  id: string;
+  dateKey: string;
+  themeId: string;
+  zone: Zone;
+  status: DailyLessonRecord['status'];
+  listeningId: string;
+  listeningTitleJa: string;
+  createdAt: string;
+}
+
+/**
+ * Returns ALL historical lessons ever studied (newest first), plus any standalone
+ * listening material/topic IDs, so newly generated lessons NEVER repeat past content.
+ */
+export function listAllLessonHistory(): {
+  lessons: StudiedLessonHistoryEntry[];
+  studiedTopicIds: string[];
+  studiedListeningIds: string[];
+} {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      'SELECT id, date_key, theme_id, zone, status, content_json, created_at FROM daily_lessons ORDER BY created_at DESC'
+    )
+    .all() as Array<Record<string, unknown>>;
+
+  const lessons: StudiedLessonHistoryEntry[] = rows.map((row) => {
+    let listeningId = '';
+    let listeningTitleJa = '';
+    try {
+      const parsed = JSON.parse(String(row.content_json || '{}')) as {
+        listening?: { id?: string; titleJa?: string };
+      };
+      listeningId = parsed.listening?.id || '';
+      listeningTitleJa = parsed.listening?.titleJa || '';
+    } catch {
+      // ignore malformed historical JSON
+    }
+    return {
+      id: String(row.id),
+      dateKey: String(row.date_key),
+      themeId: String(row.theme_id),
+      zone: row.zone as Zone,
+      status: row.status as DailyLessonRecord['status'],
+      listeningId,
+      listeningTitleJa,
+      createdAt: String(row.created_at),
+    };
+  });
+
+  const attemptRows = db
+    .prepare('SELECT material_id, topic_id FROM listening_attempts ORDER BY created_at DESC')
+    .all() as Array<{ material_id?: string; topic_id?: string }>;
+
+  const topicSet = new Set<string>();
+  const listeningIdSet = new Set<string>();
+
+  for (const l of lessons) {
+    if (l.themeId) topicSet.add(l.themeId);
+    if (l.listeningId) listeningIdSet.add(l.listeningId);
+  }
+  for (const a of attemptRows) {
+    if (a.topic_id) topicSet.add(String(a.topic_id));
+    if (a.material_id) listeningIdSet.add(String(a.material_id));
+  }
+
+  return {
+    lessons,
+    studiedTopicIds: Array.from(topicSet),
+    studiedListeningIds: Array.from(listeningIdSet),
+  };
+}
+
 export function updateLessonProgress(
   id: string,
   patch: {

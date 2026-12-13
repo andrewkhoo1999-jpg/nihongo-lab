@@ -26,6 +26,7 @@ import {
   playJapaneseSpeech,
   startBrowserJapaneseRecognition,
   stopJapaneseSpeech,
+  unlockJapaneseAudio,
   type BrowserRecognitionHandle,
 } from '@/lib/speech/client-speech';
 import {
@@ -306,6 +307,9 @@ export function SpeakingWorkbench({
   const handleSendRoleplayTurn = async () => {
     const text = draftJa.trim();
     if (!text || aiBusy) return;
+    // Unlock single iOS HTMLAudioElement synchronously on user tap so AI's voice reply
+    // never hits NotAllowedError and falls back to Kyoko after the async LLM fetch.
+    unlockJapaneseAudio();
     setAiBusy(true);
     setAiNotice(null);
 

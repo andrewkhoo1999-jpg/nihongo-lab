@@ -3,9 +3,13 @@ import { z } from 'zod';
 import {
   getLatestUnfinishedLesson,
   getTodayStudySummary,
+  listAllLessonHistory,
   listRecentLessons,
 } from '@/lib/db/repositories';
-import { generateOrLoadDailyLesson } from '@/lib/services/lesson-generator';
+import {
+  DuplicateLessonBlockedError,
+  generateOrLoadDailyLesson,
+} from '@/lib/services/lesson-generator';
 import { DailyDurationSchema, ZoneSchema } from '@/lib/types';
 import { CURRICULUM_TOPICS } from '@/lib/curriculum/topics';
 import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
@@ -17,6 +21,7 @@ const CreateLessonSchema = z.object({
   zone: ZoneSchema.optional(),
   topicId: z.string().optional(),
   forceNew: z.boolean().optional(),
+  allowRepeatFallback: z.boolean().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -25,11 +30,13 @@ export async function GET(req: NextRequest) {
   const recent = listRecentLessons(14);
   const unfinished = getLatestUnfinishedLesson();
   const todaySummary = getTodayStudySummary();
+  const history = listAllLessonHistory();
   return NextResponse.json({
     ok: true,
     unfinished,
     recent,
     todaySummary,
+    studiedTopicIds: history.studiedTopicIds,
     topics: CURRICULUM_TOPICS,
   });
 }
@@ -58,6 +65,12 @@ export async function POST(req: NextRequest) {
       aiNoteZh: result.aiNoteZh,
     });
   } catch (err) {
+    if (err instanceof DuplicateLessonBlockedError) {
+      return NextResponse.json(
+        { ok: false, duplicateBlocked: true, error: err.message },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { ok: false, error: err instanceof Error ? err.message : '生成課程失敗' },
       { status: 500 }

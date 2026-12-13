@@ -22,8 +22,10 @@ import { ZONE_METADATA } from '@/lib/types';
 import {
   listBrowserJapaneseVoices,
   playJapaneseSpeech,
+  prefetchJapaneseSpeech,
   startBrowserJapaneseRecognition,
   stopJapaneseSpeech,
+  unlockJapaneseAudio,
   type BrowserRecognitionHandle,
 } from '@/lib/speech/client-speech';
 
@@ -97,7 +99,7 @@ export function ListeningWorkbench({
     };
   }, []);
 
-  // Reset when material changes
+  // Reset when material changes & gently warm up the first sentence so Gemini TTS starts immediately
   useEffect(() => {
     stopJapaneseSpeech();
     setStage('blind');
@@ -112,7 +114,17 @@ export function ListeningWorkbench({
     setShowFurigana(false);
     setRevealedTranslations({});
     startedAtRef.current = Date.now();
-  }, [material.id, material.zone]);
+
+    const firstSeg = material.segments[0];
+    const warmTimer = firstSeg
+      ? setTimeout(() => {
+          prefetchJapaneseSpeech(firstSeg.textJa, firstSeg.voiceHint);
+        }, 400)
+      : null;
+    return () => {
+      if (warmTimer) clearTimeout(warmTimer);
+    };
+  }, [material.id, material.zone, material.segments]);
 
   const stopPlayback = () => {
     cancelledPlayRef.current = true;
@@ -123,6 +135,7 @@ export function ListeningWorkbench({
   };
 
   const playSegmentOnce = (idx: number): Promise<void> => {
+    unlockJapaneseAudio();
     return new Promise((resolve) => {
       const seg = material.segments[idx];
       if (!seg || cancelledPlayRef.current) {
@@ -131,6 +144,11 @@ export function ListeningWorkbench({
       }
       setActiveSegIdx(idx);
       setAudioError(null);
+      // Look ahead 1 sentence so the next line is already warmed in Gemini TTS cache before this line finishes
+      const nextSeg = material.segments[idx + 1];
+      if (nextSeg) {
+        prefetchJapaneseSpeech(nextSeg.textJa, nextSeg.voiceHint);
+      }
       playJapaneseSpeech({
         textJa: seg.textJa,
         voiceHint: seg.voiceHint,
@@ -151,6 +169,7 @@ export function ListeningWorkbench({
       stopPlayback();
       return;
     }
+    unlockJapaneseAudio();
     cancelledPlayRef.current = false;
     setIsPlaying(true);
     setLoopSegId(null);
@@ -178,6 +197,7 @@ export function ListeningWorkbench({
       return;
     }
     stopPlayback();
+    unlockJapaneseAudio();
     cancelledPlayRef.current = false;
     setLoopSegId(seg.id);
     setIsPlaying(true);

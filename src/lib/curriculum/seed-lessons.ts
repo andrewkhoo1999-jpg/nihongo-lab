@@ -1450,35 +1450,46 @@ export const CURATED_BUNDLES: CuratedThemeBundle[] = [
   },
 ];
 
-export function selectCuratedBundle(zone: Zone, preferredTopicId?: string, avoidTopicIds: string[] = []): CuratedThemeBundle {
+export function selectFreshCuratedBundle(
+  zone: Zone,
+  preferredTopicId?: string,
+  avoidTopicIds: string[] = [],
+  avoidListeningIds: string[] = []
+): { bundle: CuratedThemeBundle; isRepeat: boolean } {
+  const isAlreadyStudied = (b: CuratedThemeBundle) =>
+    avoidTopicIds.includes(b.topicId) || avoidListeningIds.includes(b.listening.id);
+
   if (preferredTopicId) {
     const exact = CURATED_BUNDLES.find((b) => b.topicId === preferredTopicId && b.zone === zone);
-    if (exact) return exact;
+    if (exact) return { bundle: exact, isRepeat: isAlreadyStudied(exact) };
     const byTopic = CURATED_BUNDLES.find((b) => b.topicId === preferredTopicId);
-    if (byTopic) return byTopic;
+    if (byTopic) return { bundle: byTopic, isRepeat: isAlreadyStudied(byTopic) };
   }
 
+  // 1. Prefer an unstudied built-in bundle in the same Zone
   const sameZone = CURATED_BUNDLES.filter((b) => b.zone === zone);
-  const freshSameZone = sameZone.find((b) => !avoidTopicIds.includes(b.topicId));
-  if (freshSameZone) return freshSameZone;
+  const freshSameZone = sameZone.find((b) => !isAlreadyStudied(b));
+  if (freshSameZone) return { bundle: freshSameZone, isRepeat: false };
 
-  // If all same-zone bundles were recently studied, pick the LEAST recently studied one
-  // (never stuck repeating the exact same most-recent bundle over and over!)
-  if (sameZone.length > 0) {
-    const ranked = [...sameZone].sort((a, b) => {
-      const idxA = avoidTopicIds.indexOf(a.topicId);
-      const idxB = avoidTopicIds.indexOf(b.topicId);
-      // Higher index in avoidTopicIds (recent-first list) = older = prefer!
-      return idxB - idxA;
-    });
-    return ranked[0];
-  }
+  // 2. Otherwise prefer ANY unstudied built-in bundle across all Zones before ever repeating!
+  const freshAny = CURATED_BUNDLES.find((b) => !isAlreadyStudied(b));
+  if (freshAny) return { bundle: freshAny, isRepeat: false };
 
-  const freshAny = CURATED_BUNDLES.find((b) => !avoidTopicIds.includes(b.topicId));
-  if (freshAny) return freshAny;
+  // 3. All built-in bundles have been studied — mark isRepeat: true and pick least-recently-studied
+  const pool = sameZone.length > 0 ? sameZone : CURATED_BUNDLES;
+  const ranked = [...pool].sort((a, b) => {
+    const idxA = avoidTopicIds.indexOf(a.topicId);
+    const idxB = avoidTopicIds.indexOf(b.topicId);
+    return idxB - idxA;
+  });
+  return { bundle: ranked[0] || CURATED_BUNDLES[1], isRepeat: true };
+}
 
-  const rankedAny = [...CURATED_BUNDLES].sort(
-    (a, b) => avoidTopicIds.indexOf(b.topicId) - avoidTopicIds.indexOf(a.topicId)
-  );
-  return rankedAny[0] || CURATED_BUNDLES[1];
+export function selectCuratedBundle(
+  zone: Zone,
+  preferredTopicId?: string,
+  avoidTopicIds: string[] = [],
+  avoidListeningIds: string[] = []
+): CuratedThemeBundle {
+  return selectFreshCuratedBundle(zone, preferredTopicId, avoidTopicIds, avoidListeningIds).bundle;
 }

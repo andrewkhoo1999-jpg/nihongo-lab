@@ -90,6 +90,9 @@ function resolveCacheDir(): string {
   return dir;
 }
 
+// Prevent concurrent duplicate requests (e.g. look-ahead prefetch + immediate play) from hitting Gemini twice
+const inFlightTts = new Map<string, Promise<TtsSynthesisResult | TtsUnavailableResult>>();
+
 export async function synthesizeJapaneseSpeech(params: {
   textJa: string;
   voiceHint?: string;
@@ -154,216 +157,243 @@ export async function synthesizeJapaneseSpeech(params: {
     };
   }
 
-  // Budget check before external paid TTS call
-  if (cfg.provider !== 'voicevox') {
-    const budget = getBudgetStatus();
-    if (budget.exceeded) {
-      return {
-        ok: false,
-        code: 'budget_exceeded',
-        fallbackToBrowserTts: true,
-        messageZh:
-          '已達估算 API 費用上限，新語音改由瀏覽器原生日文合成語音播放（已快取音檔仍可免費播放）。',
-      };
-    }
+  const existingPromise = inFlightTts.get(hash);
+  if (existingPromise) {
+    return existingPromise;
   }
 
-  try {
-    let audioBuffer: Buffer;
-    let finalContentType = contentType;
-
-    if (cfg.provider === 'gemini') {
-      const base = (
-        cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
-      ).replace(/\/$/, '');
-
-      const stylePrompt =
-        params.voiceHint === 'male_casual' || params.voiceHint === 'female_bright'
-          ? 'Speak in completely natural, relaxed, everyday conversational Japanese like a real native Tokyo speaker chatting with a friend. Smooth pitch accent, natural phrasing, zero robotic pauses.'
-          : 'Speak in warm, natural, fluent everyday Japanese like a real native speaker in Japan. Smooth natural intonation and realistic conversational rhythm, zero robotic pauses.';
-
-      const ttsCandidates = Array.from(
-        new Set([cfg.model, 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'])
-      );
-      let res: Response | null = null;
-      let lastErrTxt = '';
-      for (const ttsModel of ttsCandidates) {
-        const url = `${base}/models/${encodeURIComponent(ttsModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 7_500);
-        let attemptRes: Response;
-        try {
-          attemptRes = await fetch(url, {
-            method: 'POST',
-            signal: controller.signal,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    {
-                      text: sanitized.text,
-                      speechMetadata: { style: stylePrompt },
-                    },
-                  ],
-                },
-              ],
-              generationConfig: {
-                responseModalities: ['AUDIO'],
-                speechConfig: {
-                  voiceConfig: {
-                    prebuiltVoiceConfig: {
-                      voiceName: voice,
-                    },
-                  },
-                },
-              },
-            }),
-          });
-        } catch {
-          clearTimeout(timer);
-          continue;
-        }
-        clearTimeout(timer);
-        if (attemptRes.ok) {
-          res = attemptRes;
-          break;
-        }
-        lastErrTxt = await attemptRes.text().catch(() => '');
-        res = attemptRes;
-        if (/location is not supported|API key not valid/i.test(lastErrTxt)) break;
-        if (attemptRes.status !== 503 && attemptRes.status !== 429 && attemptRes.status < 500) break;
-      }
-
-      if (!res || !res.ok) {
-        const isGeoBlocked = /location is not supported/i.test(lastErrTxt);
+  const runPromise = (async (): Promise<TtsSynthesisResult | TtsUnavailableResult> => {
+    // Budget check before external paid TTS call
+    if (cfg.provider !== 'voicevox') {
+      const budget = getBudgetStatus();
+      if (budget.exceeded) {
         return {
           ok: false,
-          code: 'provider_error',
+          code: 'budget_exceeded',
           fallbackToBrowserTts: true,
-          messageZh: isGeoBlocked
-            ? 'Gemini TTS 拒絕目前伺服器地區（請將 Render 改開在 Oregon US West），已暫時退回瀏覽器語音。'
-            : `Gemini TTS 暫時忙碌 (${res?.status || 503})，已自動改用瀏覽器語音。`,
+          messageZh:
+            '已達估算 API 費用上限，新語音改由瀏覽器原生日文合成語音播放（已快取音檔仍可免費播放）。',
         };
       }
-
-      const json = (await res.json()) as {
-        candidates?: Array<{
-          content?: {
-            parts?: Array<{
-              inlineData?: { mimeType?: string; data?: string };
-            }>;
-          };
-        }>;
-      };
-      const inline = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
-      if (!inline?.data) {
-        return {
-          ok: false,
-          code: 'provider_error',
-          fallbackToBrowserTts: true,
-          messageZh: 'Gemini TTS 未回傳音訊資料，已自動改用瀏覽器語音。',
-        };
-      }
-
-      const rawBytes = Buffer.from(inline.data, 'base64');
-      const mime = (inline.mimeType || '').toLowerCase();
-      if (mime.includes('wav') || mime.includes('mpeg') || mime.includes('mp3')) {
-        audioBuffer = rawBytes;
-        finalContentType = mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : 'audio/wav';
-      } else {
-        const rateMatch = mime.match(/rate=(\d+)/);
-        const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
-        audioBuffer = pcm16ToWavBuffer(rawBytes, sampleRate, 1, 16);
-        finalContentType = 'audio/wav';
-      }
-    } else if (cfg.provider === 'voicevox') {
-      const base = cfg.baseUrl.replace(/\/$/, '');
-      const queryRes = await fetch(
-        `${base}/audio_query?text=${encodeURIComponent(sanitized.text)}&speaker=${cfg.voicevoxSpeakerId}`,
-        { method: 'POST' }
-      );
-      if (!queryRes.ok) {
-        return {
-          ok: false,
-          code: 'provider_error',
-          fallbackToBrowserTts: true,
-          messageZh: `本機 VOICEVOX 無法連線 (${queryRes.status})，改用瀏覽器日文合成語音。`,
-        };
-      }
-      const queryJson = (await queryRes.json()) as Record<string, unknown>;
-      queryJson.speedScale = speed;
-
-      const synthRes = await fetch(
-        `${base}/synthesis?speaker=${cfg.voicevoxSpeakerId}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(queryJson),
-        }
-      );
-      if (!synthRes.ok) {
-        return {
-          ok: false,
-          code: 'provider_error',
-          fallbackToBrowserTts: true,
-          messageZh: `VOICEVOX 合成失敗 (${synthRes.status})，改用瀏覽器日文合成語音。`,
-        };
-      }
-      audioBuffer = Buffer.from(await synthRes.arrayBuffer());
-    } else {
-      const base = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
-      const res = await fetch(`${base}/audio/speech`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${cfg.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: cfg.model,
-          voice,
-          input: sanitized.text,
-          speed,
-          response_format: 'mp3',
-        }),
-      });
-      if (!res.ok) {
-        return {
-          ok: false,
-          code: 'provider_error',
-          fallbackToBrowserTts: true,
-          messageZh: `伺服器 TTS 呼叫失敗 (${res.status})，已暫時改用瀏覽器日文合成語音。`,
-        };
-      }
-      audioBuffer = Buffer.from(await res.arrayBuffer());
     }
 
-    fs.writeFileSync(cachePath, audioBuffer);
-    logApiUsage({
-      service: 'tts',
-      provider: cfg.provider,
-      model: cfg.model,
-      inputUnits: sanitized.text.length,
-      cacheHit: false,
-    });
+    try {
+      let audioBuffer: Buffer;
+      let finalContentType = contentType;
 
-    return {
-      ok: true,
-      audioBuffer,
-      contentType: finalContentType,
-      provider: cfg.provider,
-      model: cfg.model,
-      voice,
-      cacheHit: false,
-      isSyntheticVoice: true,
-      attributionLabelZh: `AI 神經網路語音（${cfg.provider}・${cfg.model}・非真人母語錄音）`,
-    };
-  } catch (err) {
-    return {
-      ok: false,
-      code: 'provider_error',
-      fallbackToBrowserTts: true,
-      messageZh: `語音合成異常：${err instanceof Error ? err.message : '未知錯誤'}，改用瀏覽器日文合成語音。`,
-    };
+      if (cfg.provider === 'gemini') {
+        const base = (
+          cfg.baseUrl || 'https://generativelanguage.googleapis.com/v1beta'
+        ).replace(/\/$/, '');
+
+        const stylePrompt =
+          params.voiceHint === 'male_casual' || params.voiceHint === 'female_bright'
+            ? 'Speak in completely natural, relaxed, everyday conversational Japanese like a real native Tokyo speaker chatting with a friend. Smooth pitch accent, natural phrasing, zero robotic pauses.'
+            : 'Speak in warm, natural, fluent everyday Japanese like a real native speaker in Japan. Smooth natural intonation and realistic conversational rhythm, zero robotic pauses.';
+
+        const ttsCandidates = Array.from(
+          new Set([cfg.model, 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'])
+        );
+        let res: Response | null = null;
+        let lastErrTxt = '';
+
+        // Allow up to 2 passes with gentle backoff on 429/503/timeout so mid-dialogue sentences
+        // don't abruptly drop to robotic browser TTS during a brief Gemini Free Tier burst limit.
+        const maxPasses = 2;
+        outer: for (let pass = 0; pass < maxPasses; pass++) {
+          if (pass > 0) {
+            await new Promise((r) => setTimeout(r, 1200 * pass));
+          }
+          for (const ttsModel of ttsCandidates) {
+            const url = `${base}/models/${encodeURIComponent(ttsModel)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 14_000);
+            let attemptRes: Response;
+            try {
+              attemptRes = await fetch(url, {
+                method: 'POST',
+                signal: controller.signal,
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  contents: [
+                    {
+                      parts: [
+                        {
+                          text: sanitized.text,
+                          speechMetadata: { style: stylePrompt },
+                        },
+                      ],
+                    },
+                  ],
+                  generationConfig: {
+                    responseModalities: ['AUDIO'],
+                    speechConfig: {
+                      voiceConfig: {
+                        prebuiltVoiceConfig: {
+                          voiceName: voice,
+                        },
+                      },
+                    },
+                  },
+                }),
+              });
+            } catch {
+              clearTimeout(timer);
+              continue;
+            }
+            clearTimeout(timer);
+            if (attemptRes.ok) {
+              res = attemptRes;
+              break outer;
+            }
+            lastErrTxt = await attemptRes.text().catch(() => '');
+            res = attemptRes;
+            if (/location is not supported|API key not valid/i.test(lastErrTxt)) break outer;
+            if (attemptRes.status === 429) {
+              await new Promise((r) => setTimeout(r, 900));
+              continue;
+            }
+            if (attemptRes.status !== 503 && attemptRes.status < 500) break outer;
+          }
+        }
+
+        if (!res || !res.ok) {
+          const isGeoBlocked = /location is not supported/i.test(lastErrTxt);
+          return {
+            ok: false,
+            code: 'provider_error',
+            fallbackToBrowserTts: true,
+            messageZh: isGeoBlocked
+              ? 'Gemini TTS 拒絕目前伺服器地區（請將 Render 改開在 Oregon US West），已暫時退回瀏覽器語音。'
+              : `Gemini TTS 暫時忙碌 (${res?.status || 503})，已自動改用瀏覽器語音。`,
+          };
+        }
+
+        const json = (await res.json()) as {
+          candidates?: Array<{
+            content?: {
+              parts?: Array<{
+                inlineData?: { mimeType?: string; data?: string };
+              }>;
+            };
+          }>;
+        };
+        const inline = json.candidates?.[0]?.content?.parts?.find((p) => p.inlineData?.data)?.inlineData;
+        if (!inline?.data) {
+          return {
+            ok: false,
+            code: 'provider_error',
+            fallbackToBrowserTts: true,
+            messageZh: 'Gemini TTS 未回傳音訊資料，已自動改用瀏覽器語音。',
+          };
+        }
+
+        const rawBytes = Buffer.from(inline.data, 'base64');
+        const mime = (inline.mimeType || '').toLowerCase();
+        if (mime.includes('wav') || mime.includes('mpeg') || mime.includes('mp3')) {
+          audioBuffer = rawBytes;
+          finalContentType = mime.includes('mp3') || mime.includes('mpeg') ? 'audio/mpeg' : 'audio/wav';
+        } else {
+          const rateMatch = mime.match(/rate=(\d+)/);
+          const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
+          audioBuffer = pcm16ToWavBuffer(rawBytes, sampleRate, 1, 16);
+          finalContentType = 'audio/wav';
+        }
+      } else if (cfg.provider === 'voicevox') {
+        const base = cfg.baseUrl.replace(/\/$/, '');
+        const queryRes = await fetch(
+          `${base}/audio_query?text=${encodeURIComponent(sanitized.text)}&speaker=${cfg.voicevoxSpeakerId}`,
+          { method: 'POST' }
+        );
+        if (!queryRes.ok) {
+          return {
+            ok: false,
+            code: 'provider_error',
+            fallbackToBrowserTts: true,
+            messageZh: `本機 VOICEVOX 無法連線 (${queryRes.status})，改用瀏覽器日文合成語音。`,
+          };
+        }
+        const queryJson = (await queryRes.json()) as Record<string, unknown>;
+        queryJson.speedScale = speed;
+
+        const synthRes = await fetch(
+          `${base}/synthesis?speaker=${cfg.voicevoxSpeakerId}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(queryJson),
+          }
+        );
+        if (!synthRes.ok) {
+          return {
+            ok: false,
+            code: 'provider_error',
+            fallbackToBrowserTts: true,
+            messageZh: `VOICEVOX 合成失敗 (${synthRes.status})，改用瀏覽器日文合成語音。`,
+          };
+        }
+        audioBuffer = Buffer.from(await synthRes.arrayBuffer());
+      } else {
+        const base = (cfg.baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
+        const res = await fetch(`${base}/audio/speech`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            voice,
+            input: sanitized.text,
+            speed,
+            response_format: 'mp3',
+          }),
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            code: 'provider_error',
+            fallbackToBrowserTts: true,
+            messageZh: `伺服器 TTS 呼叫失敗 (${res.status})，已暫時改用瀏覽器日文合成語音。`,
+          };
+        }
+        audioBuffer = Buffer.from(await res.arrayBuffer());
+      }
+
+      fs.writeFileSync(cachePath, audioBuffer);
+      logApiUsage({
+        service: 'tts',
+        provider: cfg.provider,
+        model: cfg.model,
+        inputUnits: sanitized.text.length,
+        cacheHit: false,
+      });
+
+      return {
+        ok: true,
+        audioBuffer,
+        contentType: finalContentType,
+        provider: cfg.provider,
+        model: cfg.model,
+        voice,
+        cacheHit: false,
+        isSyntheticVoice: true,
+        attributionLabelZh: `AI 神經網路語音（${cfg.provider}・${cfg.model}・非真人母語錄音）`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        code: 'provider_error',
+        fallbackToBrowserTts: true,
+        messageZh: `語音合成異常：${err instanceof Error ? err.message : '未知錯誤'}，改用瀏覽器日文合成語音。`,
+      };
+    }
+  })();
+
+  inFlightTts.set(hash, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inFlightTts.delete(hash);
   }
 }

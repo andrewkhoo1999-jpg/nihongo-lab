@@ -47,6 +47,34 @@ describe('4-Dimensional SRS & Grammar Graph', () => {
     expect(afterReading.isActiveVocab).toBe(false);
   });
 
+  it('staggers initial 4 dimensions and buries sibling dimensions for >= 18h after any review', () => {
+    const now = '2026-12-01T00:00:00.000Z';
+    const item = makeVocab();
+    // Initial schedule: only listening is due immediately; others are staggered across days 1-3
+    expect(item.dimensions.listening.nextReviewAt).toBe(now);
+    expect(item.dimensions.instantUnderstanding.nextReviewAt > now).toBe(true);
+    expect(item.dimensions.activeSpeaking.nextReviewAt > item.dimensions.instantUnderstanding.nextReviewAt).toBe(true);
+    expect(item.dimensions.reading.nextReviewAt > item.dimensions.activeSpeaking.nextReviewAt).toBe(true);
+
+    // Even if all 4 dimensions were already overdue, reviewing ONE buries the other 3 by >= 18h
+    const allDue: VocabItem = {
+      ...item,
+      dimensions: {
+        reading: { ...item.dimensions.reading, nextReviewAt: now },
+        listening: { ...item.dimensions.listening, nextReviewAt: now },
+        instantUnderstanding: { ...item.dimensions.instantUnderstanding, nextReviewAt: now },
+        activeSpeaking: { ...item.dimensions.activeSpeaking, nextReviewAt: now },
+      },
+    };
+    const reviewedAt = '2026-12-05T10:00:00.000Z';
+    const after = updateVocabDimension(allDue, 'activeSpeaking', 'good', 'unprompted_spoken', reviewedAt);
+    const minNext = new Date('2026-12-06T04:00:00.000Z').toISOString(); // +18h
+    expect(after.dimensions.listening.nextReviewAt >= minNext).toBe(true);
+    expect(after.dimensions.instantUnderstanding.nextReviewAt >= minNext).toBe(true);
+    expect(after.dimensions.reading.nextReviewAt >= minNext).toBe(true);
+    expect(after.nextReviewAt >= minNext).toBe(true);
+  });
+
   it('promotes to Active Vocabulary only after activeSpeaking >= 75 across >= 2 distinct dates & contexts', () => {
     let item = makeVocab();
     // Repeated same-day active speaking cannot promote to active vocab alone

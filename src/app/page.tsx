@@ -43,6 +43,7 @@ export default function HomePage() {
   } | null>(null);
   const [dueVocabCount, setDueVocabCount] = useState<number>(0);
   const [weaknesses, setWeaknesses] = useState<GrammarWeakness[]>([]);
+  const [studiedTopicIds, setStudiedTopicIds] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
 
@@ -62,6 +63,7 @@ export default function HomePage() {
       .then(([lessonsJson, vocabJson, grammarJson]) => {
         setUnfinished(lessonsJson.unfinished || null);
         setTodaySummary(lessonsJson.todaySummary || null);
+        setStudiedTopicIds(Array.isArray(lessonsJson.studiedTopicIds) ? lessonsJson.studiedTopicIds : []);
         setDueVocabCount(vocabJson.dueCount || 0);
         setWeaknesses(
           (grammarJson.items || []).filter((g: GrammarWeakness) => g.status !== 'mastered')
@@ -245,63 +247,73 @@ export default function HomePage() {
         </div>
 
         {/* Optional Topic Picker */}
-        <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center pt-1">
-          <select
-            aria-label="選擇今日主題"
-            value={selectedTopicId}
-            onChange={(e) => setSelectedTopicId(e.target.value)}
-            className="input-field sm:flex-1"
-          >
-            <option value="">自動推薦主題（避開近期重複，結合個人弱點）</option>
-            <optgroup label="旅遊情境（12 主題）">
-              {CURRICULUM_TOPICS.filter((t) => t.category === 'travel').map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.titleZh} — {t.titleJa}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="日常生活（14 主題）">
-              {CURRICULUM_TOPICS.filter((t) => t.category === 'daily').map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.titleZh} — {t.titleJa}
-                </option>
-              ))}
-            </optgroup>
-            <optgroup label="進階深度（9 主題）">
-              {CURRICULUM_TOPICS.filter((t) => t.category === 'advanced').map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.titleZh} — {t.titleJa}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-
-          <div className="flex flex-wrap gap-2 shrink-0">
-            <button
-              type="button"
-              disabled={generating}
-              onClick={() => handleStartTodayLesson(false)}
-              className="btn-primary px-5 py-3"
+        <div className="space-y-2 pt-1">
+          <div className="flex items-center justify-between text-xs text-sumi-500">
+            <span>自動推薦會永久避開所有已上過的主題</span>
+            <span className="font-medium text-sage-700 dark:text-sage-300">
+              尚未上過：{Math.max(0, CURRICULUM_TOPICS.length - studiedTopicIds.length)} / {CURRICULUM_TOPICS.length} 主題
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+            <select
+              aria-label="選擇今日主題"
+              value={selectedTopicId}
+              onChange={(e) => setSelectedTopicId(e.target.value)}
+              className="input-field sm:flex-1"
             >
-              <Sparkles className="w-4 h-4" />
-              <span>
-                {generating
-                  ? '準備課程中…'
-                  : todaySummary && todaySummary.completedLessonsToday > 0
-                    ? `再加練一組 ${duration} 分鐘新課程`
-                    : '進入今日課程'}
-              </span>
-            </button>
-            {todaySummary && todaySummary.totalLessonsToday > 0 && !selectedTopicId && (
+              <option value="">自動推薦全新主題（絕不重複已上過課程）</option>
+              <optgroup label="旅遊情境（12 主題）">
+                {CURRICULUM_TOPICS.filter((t) => t.category === 'travel').map((t) => {
+                  const done = studiedTopicIds.includes(t.id);
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {done ? '✓ 已上過｜' : '🆕 '}
+                      {t.titleZh} — {t.titleJa}
+                    </option>
+                  );
+                })}
+              </optgroup>
+              <optgroup label="日常生活（14 主題）">
+                {CURRICULUM_TOPICS.filter((t) => t.category === 'daily').map((t) => {
+                  const done = studiedTopicIds.includes(t.id);
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {done ? '✓ 已上過｜' : '🆕 '}
+                      {t.titleZh} — {t.titleJa}
+                    </option>
+                  );
+                })}
+              </optgroup>
+              <optgroup label="進階深度（9 主題）">
+                {CURRICULUM_TOPICS.filter((t) => t.category === 'advanced').map((t) => {
+                  const done = studiedTopicIds.includes(t.id);
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {done ? '✓ 已上過｜' : '🆕 '}
+                      {t.titleZh} — {t.titleJa}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            </select>
+
+            <div className="flex flex-wrap gap-2 shrink-0">
               <button
                 type="button"
                 disabled={generating}
                 onClick={() => handleStartTodayLesson(true)}
-                className="btn-secondary px-4 py-3 text-xs"
+                className="btn-primary px-5 py-3"
               >
-                強制換新主題加練
+                <Sparkles className="w-4 h-4" />
+                <span>
+                  {generating
+                    ? '正在生成全新課程…'
+                    : todaySummary && todaySummary.totalLessonsToday > 0
+                      ? `開啟全新 ${duration} 分鐘加練課程`
+                      : '開啟全新主題課程'}
+                </span>
               </button>
-            )}
+            </div>
           </div>
         </div>
 
@@ -327,7 +339,11 @@ export default function HomePage() {
           </div>
         )}
 
-        {statusNote && <p className="text-xs text-clay-500">{statusNote}</p>}
+        {statusNote && (
+          <div className="rounded-xl border border-clay-500/40 bg-clay-500/10 p-3 text-xs text-clay-600 dark:text-clay-300 leading-relaxed">
+            {statusNote}
+          </div>
+        )}
       </div>
 
       {/* Secondary Overview Grid */}
