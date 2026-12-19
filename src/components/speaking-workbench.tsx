@@ -78,6 +78,7 @@ export function SpeakingWorkbench({
   const [showTranslations, setShowTranslations] = useState(false);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
+  const [pendingRetryText, setPendingRetryText] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<SpeakingFeedback | null>(null);
   const [savedAlt, setSavedAlt] = useState<Record<string, boolean>>({});
   const [shouldWrapUp, setShouldWrapUp] = useState(false);
@@ -304,14 +305,15 @@ export function SpeakingWorkbench({
     return null;
   };
 
-  const handleSendRoleplayTurn = async () => {
-    const text = draftJa.trim();
+  const handleSendRoleplayTurn = async (overrideText?: string) => {
+    const text = (typeof overrideText === 'string' ? overrideText : draftJa).trim();
     if (!text || aiBusy) return;
     // Unlock single iOS HTMLAudioElement synchronously on user tap so AI's voice reply
     // never hits NotAllowedError and falls back to Kyoko after the async LLM fetch.
     unlockJapaneseAudio();
     setAiBusy(true);
     setAiNotice(null);
+    setPendingRetryText(null);
 
     const latencyMs = Math.max(0, Date.now() - lastAiFinishedAtRef.current);
     const sid = await ensureRoleplaySession();
@@ -335,15 +337,15 @@ export function SpeakingWorkbench({
       const json = await res.json();
       if (!json.ok) {
         setAiNotice(json.error || '無法取得即時 AI 回覆。');
-        if (json.userTurn) {
-          setTurns((prev) => [...prev, json.userTurn]);
-          setDraftJa('');
-        }
+        // Keep the unsent text in the input box AND offer 1-tap retry (never lose text or duplicate bubbles!)
+        setPendingRetryText(text);
+        setDraftJa(text);
         return;
       }
 
       setTurns((prev) => [...prev, json.userTurn, json.aiTurn]);
       setDraftJa('');
+      setPendingRetryText(null);
       if (json.guidedHintKeywordsJa?.length > 0) {
         setGuidedHints(json.guidedHintKeywordsJa);
       }
@@ -360,6 +362,8 @@ export function SpeakingWorkbench({
       });
     } catch {
       setAiNotice('網路連線異常，無法取得 AI 回覆。');
+      setPendingRetryText(text);
+      setDraftJa(text);
     } finally {
       setAiBusy(false);
     }
@@ -633,8 +637,18 @@ export function SpeakingWorkbench({
             </div>
 
             {aiNotice && (
-              <div className="rounded-xl bg-clay-400/10 border border-clay-400/50 px-3.5 py-2.5 text-xs text-clay-500">
-                {aiNotice}
+              <div className="rounded-xl bg-clay-400/10 border border-clay-400/50 px-3.5 py-2.5 text-xs text-clay-500 flex flex-wrap items-center justify-between gap-2">
+                <span>{aiNotice}</span>
+                {pendingRetryText && (
+                  <button
+                    type="button"
+                    disabled={aiBusy}
+                    onClick={() => handleSendRoleplayTurn(pendingRetryText)}
+                    className="btn-primary text-xs px-3 py-1.5 shrink-0"
+                  >
+                    一鍵重試送出
+                  </button>
+                )}
               </div>
             )}
             {micError && (
@@ -690,7 +704,7 @@ export function SpeakingWorkbench({
                 <button
                   type="button"
                   disabled={aiBusy || !draftJa.trim()}
-                  onClick={handleSendRoleplayTurn}
+                  onClick={() => handleSendRoleplayTurn()}
                   className="btn-primary shrink-0"
                 >
                   <Send className="w-4 h-4" />

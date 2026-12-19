@@ -6,6 +6,7 @@ import {
   updateLessonProgress,
 } from '@/lib/db/repositories';
 import { persistToCloudIfConfigured, prepareApiRequest } from '@/lib/api-guard';
+import { enrichLessonReadings } from '@/lib/japanese/reading';
 
 export const runtime = 'nodejs';
 
@@ -27,6 +28,11 @@ export async function GET(
   const lesson = getLessonById(id);
   if (!lesson) {
     return NextResponse.json({ ok: false, error: '找不到此課程紀錄' }, { status: 404 });
+  }
+  // Also auto-upgrade any previously saved AI-generated lesson with accurate IPADIC hiragana
+  if (lesson.content.sourceType === 'ai_generated') {
+    const enriched = await enrichLessonReadings(lesson.content);
+    return NextResponse.json({ ok: true, lesson: { ...lesson, content: enriched } });
   }
   return NextResponse.json({ ok: true, lesson });
 }

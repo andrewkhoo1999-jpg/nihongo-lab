@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getProviderConfig } from '@/lib/ai/config';
 import { getBudgetStatus, logApiUsage } from '@/lib/ai/budget';
+import { normalizeJapaneseForTts } from '@/lib/japanese/reading';
 import type { TtsSynthesisResult, TtsUnavailableResult } from './types';
 
 const OPENAI_VOICE_HINT_MAP: Record<string, string> = {
@@ -127,11 +128,16 @@ export async function synthesizeJapaneseSpeech(params: {
   const ext = cfg.provider === 'voicevox' || cfg.provider === 'gemini' ? 'wav' : 'mp3';
   const contentType = ext === 'wav' ? 'audio/wav' : 'audio/mpeg';
 
+  // Convert numbers+counters/katakana (e.g. "2ブロック" -> "にブロック", "21時" -> "にじゅういちじ")
+  // and slipped Chinese loanwords ("利口酒" -> "リキュール") ONLY for TTS synthesis input so
+  // multilingual Gemini TTS never reads digits in English ("two") or misreads Chinese words.
+  const ttsText = normalizeJapaneseForTts(sanitized.text);
+
   // For Gemini TTS, generate at natural base speed & cache once so speed changes on client reuse cache!
   const cacheSpeedKey = cfg.provider === 'gemini' ? 'natural' : speed.toFixed(2);
   const hash = crypto
     .createHash('sha256')
-    .update(`${cfg.provider}|${cfg.model}|${voice}|${cacheSpeedKey}|${sanitized.text}`)
+    .update(`${cfg.provider}|${cfg.model}|${voice}|${cacheSpeedKey}|v2|${ttsText}`)
     .digest('hex');
 
   const cachePath = path.join(resolveCacheDir(), `${hash}.${ext}`);
@@ -188,8 +194,8 @@ export async function synthesizeJapaneseSpeech(params: {
 
         const stylePrompt =
           params.voiceHint === 'male_casual' || params.voiceHint === 'female_bright'
-            ? 'Speak in completely natural, relaxed, everyday conversational Japanese like a real native Tokyo speaker chatting with a friend. Smooth pitch accent, natural phrasing, zero robotic pauses.'
-            : 'Speak in warm, natural, fluent everyday Japanese like a real native speaker in Japan. Smooth natural intonation and realistic conversational rhythm, zero robotic pauses.';
+            ? 'Speak in 100% standard natural Tokyo conversational Japanese like a real native speaker chatting with a friend. Smooth pitch accent, natural phrasing, zero robotic pauses. Pronounce ALL numbers, counters, and katakana loanwords strictly in Japanese (NEVER English).'
+            : 'Speak in 100% standard warm, fluent everyday Tokyo Japanese like a real native speaker in Japan. Smooth natural intonation and realistic conversational rhythm, zero robotic pauses. Pronounce ALL numbers, counters, and katakana loanwords strictly in Japanese (NEVER English).';
 
         const ttsCandidates = Array.from(
           new Set([cfg.model, 'gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'])
@@ -219,7 +225,7 @@ export async function synthesizeJapaneseSpeech(params: {
                     {
                       parts: [
                         {
-                          text: sanitized.text,
+                          text: ttsText,
                           speechMetadata: { style: stylePrompt },
                         },
                       ],
@@ -302,7 +308,7 @@ export async function synthesizeJapaneseSpeech(params: {
       } else if (cfg.provider === 'voicevox') {
         const base = cfg.baseUrl.replace(/\/$/, '');
         const queryRes = await fetch(
-          `${base}/audio_query?text=${encodeURIComponent(sanitized.text)}&speaker=${cfg.voicevoxSpeakerId}`,
+          `${base}/audio_query?text=${encodeURIComponent(ttsText)}&speaker=${cfg.voicevoxSpeakerId}`,
           { method: 'POST' }
         );
         if (!queryRes.ok) {
@@ -344,7 +350,7 @@ export async function synthesizeJapaneseSpeech(params: {
           body: JSON.stringify({
             model: cfg.model,
             voice,
-            input: sanitized.text,
+            input: ttsText,
             speed,
             response_format: 'mp3',
           }),

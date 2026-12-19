@@ -632,4 +632,87 @@ describe('End-to-End Persistence, Security, Backup & Unconfigured Fallback', () 
       delete process.env.LLM_FALLBACK_MODELS;
     }
   });
+
+  it('recovers truncated JSON replies in live roleplay and fails over to Groq when Gemini returns broken JSON', async () => {
+    const { lesson } = await generateOrLoadDailyLesson({ durationMinutes: 20, zone: 'zone2' });
+
+    // Case 1: Truncated JSON without backup configured -> recovers replyJa cleanly with IPADIC furigana
+    process.env.LLM_PROVIDER = 'gemini';
+    process.env.LLM_API_KEY = 'AIza-test-key';
+    process.env.LLM_MODEL = 'gemini-4-hydrogen';
+    process.env.LLM_FALLBACK_MODELS = '';
+    delete process.env.BACKUP_LLM_API_KEY;
+
+    const spy1 = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: '{"replyJa":"はい、このフライトなら十分間に合いますよ！すぐ搭乗口へどうぞ。","translationZh":"是的' }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    try {
+      const turnRes = await generateConversationTurn({
+        scenario: lesson.content.speakingScenario,
+        zone: 'zone2',
+        mode: 'natural',
+        correctionMode: 'end_of_session',
+        immersionMode: false,
+        turns: [],
+        userTextJa: 'このフライトが間に合いますか？',
+      });
+      expect(turnRes.ok).toBe(true);
+      if (turnRes.ok) {
+        expect(turnRes.aiTurn.textJa).toBe('はい、このフライトなら十分間に合いますよ！すぐ搭乗口へどうぞ。');
+        expect(turnRes.aiTurn.furiganaJa).toContain('まにあいますよ');
+      }
+    } finally {
+      spy1.mockRestore();
+      delete process.env.LLM_FALLBACK_MODELS;
+    }
+
+    // Case 2: Gemini returns non-JSON garbage while Groq backup IS configured -> fails over cleanly to Groq
+    process.env.BACKUP_LLM_API_KEY = 'gsk-test-backup-key';
+    process.env.LLM_FALLBACK_MODELS = '';
+    const spy2 = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes('generativelanguage.googleapis.com')) {
+        return new Response(
+          JSON.stringify({ candidates: [{ content: { parts: [{ text: '{broken json' }] } }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: '{"replyJa":"大丈夫ですよ、まだ間に合います！","translationZh":"沒問題，還來得及！"}' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    try {
+      const res = await generateStructuredJson({
+        systemPrompt: 'test',
+        userPrompt: 'test',
+        schema: z.object({ replyJa: z.string(), translationZh: z.string() }),
+        fastMode: true,
+      });
+      expect(res.ok).toBe(true);
+      if (res.ok) {
+        expect(res.provider).toBe('backup_groq');
+        expect(res.data.replyJa).toBe('大丈夫ですよ、まだ間に合います！');
+      }
+    } finally {
+      spy2.mockRestore();
+      delete process.env.BACKUP_LLM_API_KEY;
+      delete process.env.LLM_FALLBACK_MODELS;
+    }
+  });
 });

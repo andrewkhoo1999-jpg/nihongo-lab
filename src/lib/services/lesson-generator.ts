@@ -32,6 +32,7 @@ import { selectFreshCuratedBundle } from '@/lib/curriculum/seed-lessons';
 import { buildLearnerContextSummary } from './learner-context';
 import { generateStructuredJson } from '@/lib/ai/providers/llm';
 import { getProviderConfig } from '@/lib/ai/config';
+import { enrichLessonReadings } from '@/lib/japanese/reading';
 
 const AiLessonPayloadSchema = z.object({
   listening: ListeningMaterialSchema,
@@ -175,7 +176,7 @@ export async function generateOrLoadDailyLesson(params: {
       'You are an expert Japanese SLA curriculum designer for a single Traditional-Chinese-speaking Malaysian learner (TOEIC 810, passed JLPT N2 100/180, likes live-action Japanese dramas/YouTube/podcasts, dislikes anime).',
       'Design a cohesive single-theme Japanese immersion lesson matching the exact Natural Japanese Zone requested (do NOT teach beginner N5/N4 textbook Japanese).',
       'Include natural spoken contractions/ellipsis appropriate to the Zone, non-trivial comprehension questions (reason, condition, intent, detail — NOT easy keyword guessing), and a realistic roleplay scenario with a live twist.',
-      'Japanese text fields must be 100% natural Japanese with ZERO Chinese mixed into Japanese audio lines.',
+      'Japanese text fields must be 100% natural authentic Japanese with ZERO Chinese words or Chinese loanword translations (e.g. ALWAYS write リキュール not 利口酒, カクテル not 雞尾酒, チーズ not 起司, ヨーグルト not 優格, メニュー not 菜單, タクシー not 計程車).',
       'Explanations and translations must be in Traditional Chinese (繁體中文).',
       'Return strictly valid JSON matching the requested schema.',
     ].join('\n');
@@ -309,7 +310,7 @@ export async function generateOrLoadDailyLesson(params: {
     });
 
     if (aiRes.ok) {
-      content = {
+      const rawContent: DailyLessonContent = {
         themeId: chosenTopic.id,
         themeTitleZh: chosenTopic.titleZh,
         themeTitleJa: chosenTopic.titleJa,
@@ -334,6 +335,8 @@ export async function generateOrLoadDailyLesson(params: {
         linkedWeaknessIds: activeWeaknesses.map((w) => w.id),
         linkedVocabIds: targetVocab.map((v) => v.id),
       };
+      // Recompute 100% accurate IPADIC hiragana readings & sanitize any slipped Chinese loanwords
+      content = await enrichLessonReadings(rawContent);
       aiNoteZh = content.generationNoteZh;
     } else {
       aiNoteZh = `${aiRes.messageZh} 已自動改用內建精選教材。`;

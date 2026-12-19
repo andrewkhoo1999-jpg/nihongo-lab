@@ -7,6 +7,11 @@ import {
   sanitizeJapaneseTtsText,
   synthesizeJapaneseSpeech,
 } from '@/lib/ai/providers/tts';
+import {
+  normalizeJapaneseForTts,
+  sanitizeChineseLoanwordsInJapanese,
+  toAccurateHiragana,
+} from '@/lib/japanese/reading';
 import { resetDbForTesting } from '@/lib/db';
 import {
   extractCandidateExpressionsFromText,
@@ -154,5 +159,33 @@ describe('Japanese TTS Guard & Immersion Parser', () => {
       if (prevCache !== undefined) process.env.TTS_CACHE_DIR = prevCache;
       else delete process.env.TTS_CACHE_DIR;
     }
+  });
+
+  it('produces IPADIC-accurate hiragana readings and normalizes Japanese numbers & Chinese loanwords for TTS', async () => {
+    const s1 =
+      '確認させてください。…はい、大丈夫です。まだ時間があります。ただ、荷物は現在この空港内で見つからない場合、遺失届けの手続きになります。まず、一時的にこちらで預かって、後日ご連絡しますね。';
+    const hira1 = await toAccurateHiragana(s1);
+    expect(hira1).toContain('にもつは');
+    expect(hira1).toContain('いしつとどけのてつづきになります');
+    expect(hira1).toContain('こちらであずかって');
+    expect(hira1).toContain('ごじつごれんらくしますね');
+    expect(hira1).not.toContain('かもつ');
+    expect(hira1).not.toContain('いっしょとどけ');
+
+    const s3 = 'あー、静かなとこなら、2ブロック先に「カフェ・ルナ」があります。でも、21時で閉まるので、ご注意を。今からだと、ちょうどいい時間ですよ。';
+    const hira3 = await toAccurateHiragana(s3);
+    expect(hira3).toContain('いまからだと');
+
+    const tts3 = normalizeJapaneseForTts(s3);
+    expect(tts3).toContain('にブロック先に');
+    expect(tts3).toContain('にじゅういちじで');
+    expect(tts3).not.toContain('2ブロック');
+
+    expect(sanitizeChineseLoanwordsInJapanese('この利口酒はとても美味しいですよ。')).toBe(
+      'このリキュールはとても美味しいですよ。'
+    );
+    expect(normalizeJapaneseForTts('おすすめの利口酒を2杯ください。')).toBe(
+      'おすすめのリキュールをにはいください。'
+    );
   });
 });

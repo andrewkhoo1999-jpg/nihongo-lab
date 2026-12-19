@@ -1,6 +1,6 @@
 # IMPLEMENTATION_STATUS.md — 實作與驗證狀態報告
 
-最後更新：2026-12-13
+最後更新：2026-12-19
 
 > 本文件嚴格區分「自動化測試已驗證」、「已實作但尚待真人／真實 API Key／實體麥克風或手機操作驗證」以及「尚未實作（刻意延後或明確界線）」。
 
@@ -11,7 +11,7 @@
 | 檢驗項目 | 執行指令 | 結果 |
 |---|---|---|
 | TypeScript 嚴格型別檢查 | `npm.cmd run typecheck` | **通過**（0 errors） |
-| Vitest 單元與整合測試 | `npm.cmd run test` | **通過**（4 測試檔、33/33 tests passed，含 Gemini 4 + Groq 跨供應商備援故障轉移、`<think>` 剝離與寬容 Schema 正規化、Gemini TTS 併發去重與 429 自動重試、全歷史去重與重複課程攔截、YouTube/RSS 解析、同日多組疊加、Firebase 憑證與 PIN 鎖） |
+| Vitest 單元與整合測試 | `npm.cmd run test` | **通過**（4 測試檔、35/35 tests passed，含 IPADIC 精準平假名轉換與 TTS 數字／外來語校正、口說截斷 JSON 自動復原與 Gemini→Groq 容錯切換、Gemini TTS 併發去重與 429 重試、全歷史去重與重複課程攔截、YouTube/RSS 解析、同日多組疊加、Firebase 憑證與 PIN 鎖） |
 | Next.js Production Build | `npm.cmd run build` | **通過**（33/33 routes 編譯成功） |
 | Production Server Live HTTP 冒煙測試 | `next start -p 3199` 實測所有頁面與 API | **通過**（22 個 GET 路由全 200 OK、POST `/api/lessons` 與 `/lesson/[id]` 正常、無 Key 時 `/api/speaking/turn` 正確回傳 503 誠實拒絕） |
 

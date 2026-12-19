@@ -536,6 +536,10 @@ export async function generateStructuredJson<T>(
 
     const parsedAttempt = tryParseJsonLoose(rawContent);
     if (!parsedAttempt.ok) {
+      if (backupCfg.configured) {
+        const backupRes = await tryOpenAiCompatibleBackup();
+        if (backupRes) return backupRes;
+      }
       return {
         ok: false,
         code: 'validation_error',
@@ -548,6 +552,10 @@ export async function generateStructuredJson<T>(
 
     const validated = req.schema.safeParse(parsedAttempt.value);
     if (!validated.success) {
+      if (backupCfg.configured) {
+        const backupRes = await tryOpenAiCompatibleBackup();
+        if (backupRes) return backupRes;
+      }
       return {
         ok: false,
         code: 'validation_error',
